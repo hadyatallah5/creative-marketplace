@@ -23,6 +23,7 @@ import path from 'node:path';
 import { Client, handle_file } from '@gradio/client';
 import Product from '../models/Product.js';
 import { saveBuffer, findFileByName, openDownloadStreamByName, deleteByName } from '../storage/gridfs.js';
+import { bakeVertexColorsToTexture, hasTextureImage } from './glbTexture.service.js';
 
 const SPACE_ID = process.env.HF_SPACE_ID || 'TencentARC/InstantMesh';
 const TIMEOUT_MS = Number(process.env.MODEL_GENERATION_TIMEOUT_MS || 300000);
@@ -118,10 +119,29 @@ export async function generateModelFromImage({ imageUrl, productId }) {
  const glb = outputs[1] || outputs[0];
  if (!glb?.url && !glb?.path) throw new Error('The Space returned no GLB file');
 
+ // The Space exports vertex colours only, which phone AR viewers ignore (they show a
+ // white model). Bake those colours into an embedded texture so AR shows real colour.
+ const rawGlb = await downloadBuffer(glb.url);
+ let storedGlb = rawGlb;
+ if (hasTextureImage(rawGlb)) {
+ console.log(`[model-generation] product ${productId}: provider returned a textured GLB, keeping it`);
+ } else {
+ try {
+ storedGlb = bakeVertexColorsToTexture(rawGlb);
+ console.log(
+ `[model-generation] product ${productId}: baked vertex colours into a ${Math.round(storedGlb.length / 1024)}KB textured GLB`
+ );
+ } catch (err) {
+ console.warn(
+ `[model-generation] product ${productId}: could not bake vertex colours (${err.message}); storing the untextured GLB`
+ );
+ }
+ }
+
  // Store it in GridFS under a stable name, replacing any earlier revision.
  const modelFilename = `${productId}.glb`;
  await deleteByName(modelFilename);
- await saveBuffer(await downloadBuffer(glb.url), {
+ await saveBuffer(storedGlb, {
  filename: modelFilename,
  contentType: 'model/gltf-binary',
  });
