@@ -18,6 +18,11 @@ export default function SellerDashboard() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  // Product being edited in place: { id, name, description, price } or null.
+  const [editing, setEditing] = useState(null);
+  const [editImage, setEditImage] = useState(null);
+  const [editModel, setEditModel] = useState(null);
+  const [editBusy, setEditBusy] = useState(false);
 
   const loadProducts = useCallback(async () => {
     try {
@@ -102,6 +107,69 @@ export default function SellerDashboard() {
     }
   }
 
+  function startEdit(product) {
+    setError('');
+    setNotice('');
+    setEditing({
+      id: product.id,
+      name: product.name,
+      description: product.description,
+      price: String(product.price),
+    });
+    setEditImage(null);
+    setEditModel(null);
+  }
+
+  function cancelEdit() {
+    setEditing(null);
+    setEditImage(null);
+    setEditModel(null);
+  }
+
+  function updateEdit(field) {
+    return (event) => setEditing({ ...editing, [field]: event.target.value });
+  }
+
+  async function handleEditSubmit(event) {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+
+    const body = new FormData();
+    body.append('name', editing.name);
+    body.append('description', editing.description);
+    body.append('price', editing.price);
+    if (editImage) body.append('image', editImage);
+    if (editModel) body.append('model', editModel);
+
+    setEditBusy(true);
+    try {
+      await api(`/products/${editing.id}`, { method: 'PATCH', body });
+      cancelEdit();
+      setNotice('Product updated');
+      await loadProducts();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function deleteProduct(product) {
+    const sure = window.confirm(`Delete "${product.name}"? This cannot be undone.`);
+    if (!sure) return;
+    setError('');
+    setNotice('');
+    try {
+      await api(`/products/${product.id}`, { method: 'DELETE' });
+      if (editing?.id === product.id) cancelEdit();
+      setNotice('Product deleted');
+      await loadProducts();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   return (
     <>
       <h1>Seller dashboard</h1>
@@ -154,27 +222,82 @@ export default function SellerDashboard() {
       ) : (
         <ul className="plain-list">
           {products.map((product) => (
-            <li key={product.id}>
-              <img src={assetUrl(product.imageUrl)} alt="" width="48" height="48" />
-              <span>{product.name}</span>
-              <span className="price">{product.price} EGP</span>
-              <span className={`status status-${product.modelStatus}`}>
-                {STATUS_TEXT[product.modelStatus] || product.modelStatus}
-              </span>
-              {product.modelStatus !== 'ready' && (
-                <>
-                  <label className="upload-inline">
-                    Attach .glb
+            <li key={product.id} className={editing?.id === product.id ? 'editing' : undefined}>
+              <div className="row">
+                <img src={assetUrl(product.imageUrl)} alt="" width="48" height="48" />
+                <span>{product.name}</span>
+                <span className="price">{product.price} EGP</span>
+                <span className={`status status-${product.modelStatus}`}>
+                  {STATUS_TEXT[product.modelStatus] || product.modelStatus}
+                </span>
+                {product.modelStatus !== 'ready' && (
+                  <>
+                    <label className="upload-inline">
+                      Attach .glb
+                      <input
+                        type="file"
+                        accept=".glb,.gltf"
+                        onChange={(e) => attachModel(product.id, e.target.files[0])}
+                      />
+                    </label>
+                    <button type="button" onClick={() => retryModel(product.id)}>
+                      Retry
+                    </button>
+                  </>
+                )}
+                <span className="row-actions">
+                  <button type="button" onClick={() => startEdit(product)}>
+                    {editing?.id === product.id ? 'Close' : 'Edit'}
+                  </button>
+                  <button type="button" onClick={() => deleteProduct(product)}>
+                    Delete
+                  </button>
+                </span>
+              </div>
+
+              {editing?.id === product.id && (
+                <form className="form edit-form" onSubmit={handleEditSubmit}>
+                  <h3>Edit product</h3>
+                  <label>
+                    Name
+                    <input value={editing.name} onChange={updateEdit('name')} required />
+                  </label>
+                  <label>
+                    Details
+                    <textarea value={editing.description} onChange={updateEdit('description')} rows={3} required />
+                  </label>
+                  <label>
+                    Price (EGP)
                     <input
-                      type="file"
-                      accept=".glb,.gltf"
-                      onChange={(e) => attachModel(product.id, e.target.files[0])}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editing.price}
+                      onChange={updateEdit('price')}
+                      required
                     />
                   </label>
-                  <button type="button" onClick={() => retryModel(product.id)}>
-                    Retry
-                  </button>
-                </>
+                  <label>
+                    Replace image
+                    <input type="file" accept="image/*" onChange={(e) => setEditImage(e.target.files[0] || null)} />
+                  </label>
+                  <label>
+                    Replace 3D model (.glb)
+                    <input type="file" accept=".glb,.gltf" onChange={(e) => setEditModel(e.target.files[0] || null)} />
+                  </label>
+                  <p className="muted">
+                    Leave a file empty to keep the current one. A new .glb replaces the model and marks
+                    the product 3D ready.
+                  </p>
+                  <div className="row-actions">
+                    <button type="submit" disabled={editBusy}>
+                      {editBusy ? 'Saving...' : 'Save changes'}
+                    </button>
+                    <button type="button" onClick={cancelEdit} disabled={editBusy}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
               )}
             </li>
           ))}
