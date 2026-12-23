@@ -1,19 +1,18 @@
 /**
  * Image-to-3D generation.
  *
- * Provider: the public Hugging Face Space `tencent/Hunyuan3D-2` (Gradio 4.44, ZeroGPU).
- * One call does everything: /generation_all takes the product photo, cuts the object
- * out of its background, builds the mesh and bakes a texture, returning a textured
- * .glb plus an untextured one.
+ * Provider: the public Hugging Face Space `TencentARC/InstantMesh` (Gradio 5, ZeroGPU).
+ * Three calls: /preprocess cuts the object out of its background, /generate_mvs makes
+ * six sparse views, /make3d reconstructs a textured mesh and returns it as .glb.
  *
- * Why not microsoft/TRELLIS.2: that Space asks ZeroGPU for a 240s task, which becomes
- * a 360s GPU request and is rejected for free Hugging Face accounts ("The requested
- * GPU duration (360s) is larger than the maximum allowed... Subscribe to PRO"). Its
- * per-task durations only fit a PRO account. Hunyuan3D-2 asks for 90s per task, which
- * a free account can run, and its output is a textured GLB model-viewer can display.
+ * Why not microsoft/TRELLIS.2: that Space asks ZeroGPU for a 240s GPU task, which
+ * becomes a 360s request and is rejected for free Hugging Face accounts ("The
+ * requested GPU duration (360s) is larger than the maximum allowed ... Subscribe to
+ * Hugging Face PRO"). Only a PRO account can call it. Every GPU call here is 60s, so
+ * a free account can run the whole pipeline inside its daily GPU allowance.
  *
- * A free Hugging Face token is still required: ZeroGPU meters every caller by daily
- * GPU seconds (unauthenticated 2 min/day, free account 5 min/day, PRO 40 min/day), and
+ * A Hugging Face token is still required: ZeroGPU meters every caller by daily GPU
+ * seconds (unauthenticated 2 min/day, free account 5 min/day, PRO 40 min/day), and
  * unauthenticated calls from a shared IP usually hit the limit immediately.
  * Set HF_TOKEN in the environment. Without it the job fails fast with a clear message
  * and the seller can still upload a .glb from the dashboard.
@@ -25,20 +24,15 @@ import { Client, handle_file } from '@gradio/client';
 import Product from '../models/Product.js';
 import { saveBuffer, findFileByName, openDownloadStreamByName, deleteByName } from '../storage/gridfs.js';
 
-const SPACE_ID = process.env.HF_SPACE_ID || 'tencent/Hunyuan3D-2';
+const SPACE_ID = process.env.HF_SPACE_ID || 'TencentARC/InstantMesh';
 const TIMEOUT_MS = Number(process.env.MODEL_GENERATION_TIMEOUT_MS || 300000);
 const MAX_ERROR_LENGTH = 300;
 
-// Defaults from the Space's own UI. octree_resolution 256 / steps 30 keep the run
-// inside the Space's 90s GPU task, which is what a free ZeroGPU quota can afford.
+// Defaults from the Space's own UI.
 const DEFAULTS = {
- caption: null,
- steps: 30,
- guidanceScale: 5,
- seed: 1234,
- octreeResolution: 256,
  removeBackground: true,
- numChunks: 8000,
+ sampleSteps: 75,
+ sampleSeed: 42,
 };
 
 function withTimeout(promise, label) {
@@ -68,6 +62,21 @@ async function storedFileToTemp(filename, destination) {
  return destination;
 }
 
+// Gradio hands file outputs back as { url } (or { path } on a shared volume); the next
+// step takes the previous step's file, so fetch it into the temp dir first.
+async function stageFile(output, destination) {
+ if (!output) throw new Error('The Space returned no file for a pipeline step');
+ if (output.url) {
+ await fs.writeFile(destination, await downloadBuffer(output.url));
+ return destination;
+ }
+ if (output.path) {
+ await fs.copyFile(output.path, destination);
+ return destination;
+ }
+ throw new Error('The Space returned an unreadable file reference');
+}
+
 /**
  * Turn a product photo into a GLB.
  *
@@ -89,36 +98,30 @@ export async function generateModelFromImage({ imageUrl, productId }) {
 
  const app = await withTimeout(Client.connect(SPACE_ID, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
 
- const prediction = await withTimeout(
- app.predict('/generation_all', [
- DEFAULTS.caption,
- handle_file(imagePath),
- null, // mv_image_front
- null, // mv_image_back
- null, // mv_image_left
- null, // mv_image_right
- DEFAULTS.steps,
- DEFAULTS.guidanceScale,
- DEFAULTS.seed,
- DEFAULTS.octreeResolution,
- DEFAULTS.removeBackground,
- DEFAULTS.numChunks,
- false, // randomize_seed
- ]),
- 'GLB generation'
+ // 1. Cut the object out of its background (CPU step).
+ const pre = await withTimeout(
+ app.predict('/preprocess', [handle_file(imagePath), DEFAULTS.removeBackground]),
+ 'Background removal'
  );
+ const cutoutPath = await stageFile(pre?.data?.[0], path.join(tempDir, 'cutout.png'));
 
- // Returns: [untextured file, textured file, viewer html, stats, seed].
- // Prefer the textured GLB; fall back to the plain mesh if texturing failed.
- const outputs = prediction?.data || [];
- const candidates = outputs.filter((item) => item && typeof item === 'object' && item.url);
- const file = candidates[1] || candidates[0];
- if (!file?.url) throw new Error('The Space returned no GLB file');
+ // 2. Six sparse views of the object.
+ const mvs = await withTimeout(
+ app.predict('/generate_mvs', [handle_file(cutoutPath), DEFAULTS.sampleSteps, DEFAULTS.sampleSeed]),
+ 'Multi-view generation'
+ );
+ const viewsPath = await stageFile(mvs?.data?.[0], path.join(tempDir, 'views.png'));
+
+ // 3. Reconstruct the mesh. Returns [obj, glb]; the GLB is the one AR uses.
+ const mesh = await withTimeout(app.predict('/make3d', [handle_file(viewsPath)]), 'Mesh reconstruction');
+ const outputs = mesh?.data || [];
+ const glb = outputs[1] || outputs[0];
+ if (!glb?.url && !glb?.path) throw new Error('The Space returned no GLB file');
 
  // Store it in GridFS under a stable name, replacing any earlier revision.
  const modelFilename = `${productId}.glb`;
  await deleteByName(modelFilename);
- await saveBuffer(await downloadBuffer(file.url), {
+ await saveBuffer(await downloadBuffer(glb.url), {
  filename: modelFilename,
  contentType: 'model/gltf-binary',
  });
