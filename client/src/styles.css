@@ -53,3 +53,10 @@ fieldset { border: 1px solid #ddd; display: flex; gap: 1rem; }
 .status-failed { color: #b00020; }
 .upload-inline { font-size: 0.85rem; display: flex; align-items: center; gap: 0.35rem; }
 .upload-inline input { font-size: 0.8rem; }
+
+/* Dashboard rows: the edit form opens inside the row it belongs to. */
+.plain-list li .row { display: flex; align-items: center; gap: 1rem; flex: 1; min-width: 0; }
+.plain-list li.editing { flex-direction: column; align-items: stretch; }
+.row-actions { display: flex; gap: 0.4rem; margin-left: auto; }
+.edit-form { max-width: none; margin: 0.75rem 0 0; }
+.edit-form h3 { margin: 0; font-size: 1rem; }
