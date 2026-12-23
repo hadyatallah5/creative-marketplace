@@ -121,13 +121,18 @@ export async function generateModelFromImage({ imageUrl, productId }) {
 
  // The Space exports vertex colours only, which phone AR viewers ignore (they show a
  // white model). Bake those colours into an embedded texture so AR shows real colour.
+ // The bake re-emits the mesh with per-triangle vertices (so each triangle can own its
+ // UVs) and encodes the linear COLOR_0 values into an sRGB PNG, so the result matches
+ // what the vertex-coloured mesh looked like in the browser.
  const rawGlb = await downloadBuffer(glb.url);
  let storedGlb = rawGlb;
  if (hasTextureImage(rawGlb)) {
  console.log(`[model-generation] product ${productId}: provider returned a textured GLB, keeping it`);
  } else {
  try {
- storedGlb = bakeVertexColorsToTexture(rawGlb);
+ storedGlb = bakeVertexColorsToTexture(rawGlb, {
+ textureSize: Number(process.env.GLB_TEXTURE_SIZE || 1024),
+ });
  console.log(
  `[model-generation] product ${productId}: baked vertex colours into a ${Math.round(storedGlb.length / 1024)}KB textured GLB`
  );
