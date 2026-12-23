@@ -1,0 +1,27 @@
+# Render blueprint for the API. In Render: New > Blueprint, point it at this repo.
+# The free web service sleeps after ~15 minutes of inactivity and cold-starts on the
+# next request; see DEPLOY.md.
+services:
+  - type: web
+    name: creative-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20.11.1
+      # Generated once by Render and kept; no need to invent one.
+      - key: JWT_SECRET
+        generateValue: true
+      # Set these two in the Render dashboard (Environment tab).
+      - key: MONGO_URI
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: HF_RESOLUTION
+        value: 1024
+      - key: MODEL_GENERATION_TIMEOUT_MS
+        value: "300000"

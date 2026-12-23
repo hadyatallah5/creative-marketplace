@@ -1,0 +1,27 @@
+import 'dotenv/config';
+import { createApp } from './app.js';
+import { connectDb } from './config/db.js';
+
+const PORT = Number(process.env.PORT) || 5000;
+const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/marketplace';
+
+if (!process.env.JWT_SECRET) {
+  console.error('JWT_SECRET is not set. Copy .env.example to .env and fill it in.');
+  process.exit(1);
+}
+
+async function start() {
+  try {
+    await connectDb(MONGO_URI);
+    console.log('MongoDB connected');
+  } catch (err) {
+    console.error('MongoDB connection failed:', err.message);
+    process.exit(1);
+  }
+
+  createApp().listen(PORT, () => {
+    console.log(`API listening on http://localhost:${PORT}`);
+  });
+}
+
+start();

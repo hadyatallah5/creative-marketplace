@@ -1,0 +1,63 @@
+/**
+ * File storage in MongoDB GridFS.
+ *
+ * Free web hosts (Render, Railway, Fly, ...) give a container with an ephemeral disk:
+ * anything written to server/uploads disappears on redeploy or restart. Product images
+ * and generated GLBs therefore live in the same MongoDB the app already needs.
+ *
+ * Files are addressed by filename and served at the same URL shape as before
+ * (`/uploads/<filename>`), so the frontend and the stored product fields are unchanged.
+ */
+import path from 'node:path';
+import mongoose from 'mongoose';
+import { GridFSBucket } from 'mongodb';
+
+const BUCKET_NAME = 'uploads';
+let bucket = null;
+
+function getBucket() {
+  if (!mongoose.connection.db) throw new Error('MongoDB is not connected');
+  if (!bucket) bucket = new GridFSBucket(mongoose.connection.db, { bucketName: BUCKET_NAME });
+  return bucket;
+}
+
+/** Call after reconnecting so the cached bucket does not outlive its connection. */
+export function resetBucket() {
+  bucket = null;
+}
+
+export function uniqueFilename(originalName = '') {
+  const ext = path.extname(originalName).toLowerCase().slice(0, 10);
+  return `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+}
+
+/** Save a Buffer and return its GridFS filename. */
+export function saveBuffer(buffer, { filename, contentType }) {
+  return new Promise((resolve, reject) => {
+    const upload = getBucket().openUploadStream(filename, {
+      contentType: contentType || 'application/octet-stream',
+      metadata: { contentType: contentType || 'application/octet-stream' },
+    });
+    upload.once('error', reject);
+    upload.once('finish', () => resolve({ filename, id: upload.id }));
+    upload.end(buffer);
+  });
+}
+
+export function findFileByName(filename) {
+  return getBucket()
+    .find({ filename }, { sort: { uploadDate: -1 }, limit: 1 })
+    .next();
+}
+
+export function openDownloadStreamByName(filename) {
+  return getBucket().openDownloadStreamByName(filename);
+}
+
+/** Remove every revision stored under this filename (used when a model is replaced). */
+export async function deleteByName(filename) {
+  const cursor = getBucket().find({ filename });
+  for await (const file of cursor) {
+    await getBucket().delete(file._id).catch(() => {});
+  }
+}

@@ -1,0 +1,21 @@
+import fs from 'node:fs';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+process.env.JWT_SECRET = 'demo-secret';
+const mongod = await MongoMemoryServer.create();
+const { connectDb } = await import('./src/config/db.js');
+const { createApp } = await import('./src/app.js');
+await connectDb(mongod.getUri('creative-demo'));
+const server = createApp().listen(5000);
+const base = 'http://127.0.0.1:5000';
+const reg = await (await fetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ name: 'Grid Seller', email: 'grid@creative.test', password: 'secret123', phone: '+201000000005', role: 'seller' }) })).json();
+const form = new FormData();
+form.append('name', 'GridFS chair');
+form.append('description', 'Image and model stored in MongoDB.');
+form.append('price', '900');
+form.append('image', new Blob([fs.readFileSync('./public/demo/astronaut-poster.png')], { type: 'image/png' }), 'chair.png');
+form.append('model', new Blob([fs.readFileSync('./public/models/astronaut.glb')], { type: 'model/gltf-binary' }), 'chair.glb');
+const created = await (await fetch(`${base}/api/products`, { method: 'POST', headers: { Authorization: `Bearer ${reg.token}` }, body: form })).json();
+console.log('PRODUCT_ID=' + created.product.id);
+console.log('IMAGE=' + created.product.imageUrl);
+console.log('MODEL=' + created.product.modelUrl);

@@ -1,0 +1,47 @@
+import path from 'node:path';
+import multer from 'multer';
+
+// Files are held in memory only for the length of the request, then written to GridFS
+// by the controller (see src/storage/gridfs.js).
+const storage = multer.memoryStorage();
+
+const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MODEL_EXTENSIONS = new Set(['.glb', '.gltf']);
+const IOS_MODEL_EXTENSIONS = new Set(['.usdz']);
+
+function extensionOf(file) {
+  return path.extname(file.originalname).toLowerCase();
+}
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.fieldname === 'image') {
+      if (!IMAGE_TYPES.has(file.mimetype)) {
+        return cb(new Error('Product image must be JPEG, PNG, WebP or GIF'));
+      }
+      return cb(null, true);
+    }
+    if (file.fieldname === 'model') {
+      if (!MODEL_EXTENSIONS.has(extensionOf(file))) {
+        return cb(new Error('3D model must be a .glb or .gltf file'));
+      }
+      return cb(null, true);
+    }
+    if (file.fieldname === 'modelIos') {
+      if (!IOS_MODEL_EXTENSIONS.has(extensionOf(file))) {
+        return cb(new Error('iPhone 3D model must be a .usdz file'));
+      }
+      return cb(null, true);
+    }
+    return cb(new Error(`Unexpected file field: ${file.fieldname}`));
+  },
+});
+
+// image is required on create; model (GLB) and modelIos (USDZ) are optional.
+export const uploadProductAssets = upload.fields([
+  { name: 'image', maxCount: 1 },
+  { name: 'model', maxCount: 1 },
+  { name: 'modelIos', maxCount: 1 },
+]);

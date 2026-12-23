@@ -1,0 +1,55 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #111;
+  background: #f6f6f6;
+}
+
+body { margin: 0; }
+main { max-width: 900px; margin: 0 auto; padding: 1.5rem; }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem; padding: 0.75rem 1.5rem; background: #fff; border-bottom: 1px solid #ddd;
+}
+.topbar nav { display: flex; align-items: center; gap: 1rem; }
+.brand { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 700; text-decoration: none; color: #111; }
+.who { color: #666; font-size: 0.9rem; }
+
+.card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 1rem; }
+.form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 420px; margin-bottom: 2rem; }
+.form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; }
+.form label.inline { flex-direction: row; align-items: center; gap: 0.4rem; }
+input, textarea, button { font: inherit; padding: 0.5rem; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.6; }
+fieldset { border: 1px solid #ddd; display: flex; gap: 1rem; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; }
+.product { text-decoration: none; color: inherit; }
+.product img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+
+.detail { display: flex; flex-direction: column; gap: 0.75rem; }
+.detail .hero { max-width: 360px; width: 100%; border-radius: 4px; }
+.detail > button { align-self: flex-start; padding: 0.5rem 1.25rem; }
+.ar-button { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); }
+
+.plain-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.plain-list li {
+  display: flex; align-items: center; gap: 1rem;
+  background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 0.5rem;
+}
+.plain-list img { border-radius: 4px; object-fit: cover; }
+
+.price { font-weight: 600; }
+.muted { color: #666; font-size: 0.9rem; }
+.error { color: #b00020; }
+.notice { color: #1b6e2b; }
+
+.cod { font-weight: 600; }
+.ar-panel { display: flex; flex-direction: column; gap: 0.75rem; }
+
+.status { font-size: 0.85rem; color: #666; }
+.status-ready { color: #1b6e2b; }
+.status-failed { color: #b00020; }
+.upload-inline { font-size: 0.85rem; display: flex; align-items: center; gap: 0.35rem; }
+.upload-inline input { font-size: 0.8rem; }

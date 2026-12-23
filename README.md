@@ -1,0 +1,300 @@
+# Creative
+
+A small two-role marketplace for a graduation project: sellers list products with a
+photo, buyers browse them, and every product page has an **AR** button that shows
+the product in the room through the phone camera.
+
+Payment is **cash on delivery** - there is no payment gateway, no cart checkout and
+no card fields anywhere in the project.
+
+## Stack
+
+- **Frontend** - React 18 + Vite + React Router, plain CSS
+- **Backend** - Node.js + Express, Mongoose, JWT auth, multer for image uploads, `@gradio/client` for the TRELLIS.2 Space
+- **Database** - MongoDB
+
+## What works / what is stubbed
+
+Works:
+
+- Register (name, email, password, phone, buyer or seller role), login, JWT-protected routes
+- Seller dashboard: add a product with name, details, price and an image (stored in MongoDB GridFS)
+- Buyer: product grid, product detail page, "Payment on delivery" line
+- AR button on the product page: one `<model-viewer>` with the GLB, which opens WebXR or
+  Scene Viewer on Android and Quick Look on iPhone (model-viewer builds the USDZ on the
+  fly, so no USDZ file is needed).
+- 3D model lifecycle: every product has `modelStatus` = `pending` -> `processing` ->
+  `ready` | `failed`. Creating a product without a 3D file starts a background
+  generation job; creating one with a `.glb` is `ready` immediately. The buyer's page
+  only enables the AR button when the status is `ready`.
+
+Stubbed / external:
+
+- **The 3D generation call is real but needs a free Hugging Face token.** The backend
+  calls the public Space `microsoft/TRELLIS.2` through its Gradio API, gets a `.glb`
+  back and saves it. ZeroGPU meters callers by daily GPU seconds, so it needs
+  `HF_TOKEN` in `server/.env`; without a token, or when the quota is gone, the product
+  ends at `failed` and the seller can attach a `.glb` by hand instead.
+
+Not included: payments, chat, search or filters, product editing/deletion, image
+resizing, refresh tokens.
+
+## Layout
+
+```
+creative/
+├── DEPLOY.md                free deployment: Atlas M0 + Render + Vercel
+├── render.yaml              Render blueprint for the API
+├── server/                  Express API
+│   ├── src/
+│   │   ├── index.js            entry point (connect DB, listen)
+│   │   ├── app.js              express app + route wiring + static dirs
+│   │   ├── config/db.js
+│   │   ├── models/             User.js, Product.js
+│   │   ├── controllers/        auth.controller.js, product.controller.js
+│   │   ├── routes/             auth.routes.js, product.routes.js
+│   │   ├── middleware/         auth.js (JWT + roles), upload.js (multer), error.js
+│   │   ├── storage/gridfs.js   product images + models live in MongoDB (GridFS)
+│   │   ├── services/modelGeneration.service.js   <-- TRELLIS.2 call lives here
+│   │   └── scripts/seed.js     demo seller, buyer and an AR-ready product
+│   ├── public/                 sample 3D files + demo image (served at /static)
+│   └── test/smoke.mjs          end-to-end smoke test
+└── client/                  React app (vercel.json for the Vercel build)
+    └── src/
+        ├── api.js                  fetch wrapper, token storage, assetUrl()
+        ├── context/AuthContext.jsx
+        ├── components/ProtectedRoute.jsx
+        └── pages/                  Register, Login, Products, ProductDetail, SellerDashboard
+```
+
+## What you need installed
+
+- **Node.js 18 or newer** (with npm) - `node -v` should print v18+
+- **MongoDB** - either installed locally so `mongod` runs on `127.0.0.1:27017`, or a free
+  MongoDB Atlas cluster (then put its connection string in `MONGO_URI`)
+- A free **Hugging Face token** (https://huggingface.co/settings/tokens, read scope) for automatic
+  3D generation. Without it everything still runs; products just end up without a model
+  unless you upload a `.glb`
+- A phone on the **same Wi-Fi** as the laptop, for the AR test
+- Internet on the phone and laptop while demoing: the `<model-viewer>` script loads from
+  unpkg.com, and Quick Look/Scene Viewer fetch their files over the network
+
+## Run it
+
+### 1. Backend
+
+```bash
+cd server
+cp .env.example .env        # then set JWT_SECRET to any long random string
+npm install
+npm run seed                # optional: demo accounts + an AR-ready product
+npm run dev                 # http://localhost:5000
+```
+
+`.env`:
+
+| var | meaning |
+| --- | --- |
+| `PORT` | API port, default 5000 |
+| `MONGO_URI` | e.g. `mongodb://127.0.0.1:27017/marketplace` |
+| `JWT_SECRET` | long random string, required - the server refuses to start without it |
+| `JWT_EXPIRES_IN` | token lifetime, default `7d` |
+| `HF_TOKEN` | free Hugging Face token - enables automatic 3D generation; empty means generation is skipped |
+| `HF_RESOLUTION` | `512` / `1024` / `1536`, default `1024` (higher = slower, more GPU seconds) |
+| `MODEL_GENERATION_TIMEOUT_MS` | give up on one generation run after this, default `300000` |
+
+The server exits at startup if `JWT_SECRET` is missing or MongoDB is unreachable.
+
+Seeded accounts (after `npm run seed`):
+
+| role | email | password |
+| --- | --- | --- |
+| seller | `seller@creative.test` | `demo1234` |
+| buyer | `buyer@creative.test` | `demo1234` |
+
+### 2. Frontend
+
+```bash
+cd client
+npm install
+npm run dev                 # http://localhost:5173
+```
+
+Vite proxies `/api`, `/uploads` and `/static` to `http://localhost:5000`, so nothing
+else needs configuring in development. Files are stored in MongoDB in development too -
+the same code path as production, so what works locally works when deployed. `npm run build` writes `client/dist/`;
+`npm run preview` serves that build on port 4173.
+
+### 3. Try it in the browser
+
+1. Log in as the seller (or register a new seller), add a product with an image.
+2. Log out, log in as the buyer, open the product from the grid.
+3. Open the demo "Astronaut (AR demo)" product and press **AR** to see the 3D viewer.
+
+### 4. Test on your phone (same Wi-Fi)
+
+1. Find the laptop's LAN IP: `ipconfig getifaddr en0` (macOS) or `hostname -I` (Linux) or
+   `ipconfig` (Windows). Example: `192.168.1.20`.
+2. Start the backend and the frontend as above. The Vite config already sets
+   `host: true`, so the dev server listens on all interfaces.
+3. On the phone, open **`http://192.168.1.20:5173`**. The proxy forwards `/api`,
+   `/uploads` and `/static` to the backend on the laptop, so nothing else is needed.
+4. If the proxy route misbehaves on your network, call the API directly instead: create
+   `client/.env` with `VITE_API_BASE_URL=http://192.168.1.20:5000` and restart
+   `npm run dev`. CORS is open on the backend, so this works too.
+5. Allow the app through the laptop firewall if the phone cannot connect (port 5173,
+   and 5000 if you use the direct API URL).
+
+Notes for the AR demo on a phone:
+
+- **Android**: Chrome uses WebXR (needs Chrome 81+ and ARCore on the device). If WebXR is
+  unavailable it falls back to the Scene Viewer intent.
+- **iPhone**: Safari opens Quick Look, which needs a USDZ; model-viewer generates one from
+  the GLB when the AR button is pressed, so there is nothing extra to prepare. Quick Look
+  generally wants an HTTPS URL, so over plain `http://` on the LAN it may refuse. For a
+  reliable iPhone demo, serve the frontend and API over HTTPS (ngrok, or `vite --https`).
+
+### Smoke test
+
+```bash
+cd server
+npm run smoke
+```
+
+Boots the API against an in-memory MongoDB (`mongodb-memory-server`; the first run
+downloads a mongod binary), then checks health, register, login, JWT guard, role guard
+on product creation and image serving, the manual-GLB path ending at `ready`, the
+background job leaving `pending` and failing without a token (the test never calls the
+real service), attaching a model to a failed product, retry guard,
+product list/detail/mine, and the sample GLB/USDZ being served. Exits non-zero on
+failure.
+
+## Deploy it (free)
+
+`DEPLOY.md` has the whole path: MongoDB Atlas M0 for the database, `render.yaml` for the
+API on Render, `client/vercel.json` for the frontend on Vercel, plus the free-tier limits
+(Render sleeping after ~15 min idle, Atlas 512 MB including your files) and how to point
+the frontend at the deployed API with `VITE_API_BASE_URL`.
+
+## Data models
+
+### User
+
+| field | type | notes |
+| --- | --- | --- |
+| `name` | String | required |
+| `email` | String | required, unique, lowercased |
+| `password` | String | required, min 6, bcrypt-hashed in a `pre('save')` hook, `select: false` |
+| `phone` | String | required |
+| `role` | String | required, `buyer` or `seller` |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+### Product
+
+| field | type | notes |
+| --- | --- | --- |
+| `name` | String | required |
+| `description` | String | required |
+| `price` | Number | required, >= 0 |
+| `imageUrl` | String | required, root-relative, e.g. `/uploads/1712-123.png` |
+| `modelUrl` | String | GLB for Android `<model-viewer>`, `null` until a model exists |
+| `modelUrlIos` | String | optional USDZ override for iOS Quick Look; leave `null` - model-viewer generates one on the fly |
+| `modelStatus` | String | `pending` \| `processing` \| `ready` \| `failed`, default `pending` |
+| `modelError` | String | last generation error, `null` when there is none |
+| `seller` | ObjectId -> User | required |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+URLs are stored root-relative (`/uploads/...`, `/static/...`) so the same records work
+whether the browser reaches the API through the Vite proxy or by LAN IP.
+
+## API
+
+Base path `/api`. Protected routes take `Authorization: Bearer <token>`.
+
+| method | path | auth | body | returns |
+| --- | --- | --- | --- | --- |
+| GET | `/health` | - | - | `{ ok: true }` |
+| POST | `/auth/register` | - | `{ name, email, password, phone, role }` | `201 { token, user }` |
+| POST | `/auth/login` | - | `{ email, password }` | `200 { token, user }` |
+| GET | `/auth/me` | any user | - | `200 { user }` |
+| GET | `/products` | - | - | `200 { products: [...] }` (newest first, seller name populated) |
+| GET | `/products/:id` | - | - | `200 { product }` |
+| GET | `/products/mine` | seller | - | `200 { products: [...] }` |
+| POST | `/products` | seller | `multipart/form-data`: `name`, `description`, `price`, `image` (required), `model` (.glb, optional), `modelIos` (.usdz, optional) | `201 { product }` - `ready` with a `model`, otherwise `pending` and generation starts |
+| PATCH | `/products/:id/model` | seller (owner) | `multipart/form-data`: `model` (.glb, required), `modelIos` (.usdz, optional) | `200 { product }` - status becomes `ready` |
+| POST | `/products/:id/model/retry` | seller (owner) | - | `200 { product }` - re-runs generation, `409` if already ready/processing |
+
+Errors are JSON: `{ error: "message" }` with 400 (validation), 401 (auth), 403 (wrong
+role or not the owner), 404, 409 (duplicate email), 500.
+
+Uploads: JPEG/PNG/WebP/GIF images (max 20 MB) and `.glb`/`.usdz` models, stored in
+**MongoDB GridFS** and served by the API at `/uploads/<filename>`. Keeping files in the
+database means a free host with an ephemeral disk (Render, Railway, ...) can be redeployed
+without losing them. Sample assets ship with the code and are served from `/static`.
+
+## The 3D model lifecycle
+
+```
+create product
+  ├── seller attached a .glb  ──────────────────────► modelStatus: ready
+  └── no .glb
+        └── background job (enqueueModelGeneration)
+              ├── modelStatus: processing
+              ├── generateModelFromImage()  → microsoft/TRELLIS.2 on Hugging Face
+              ├── success ───────────────────────────► ready  (GLB saved to uploads/models)
+              └── failure / no HF_TOKEN / quota ─────► failed (modelError saved)
+```
+
+- Generation runs **once, at product creation**. Buyers never trigger it; their page only
+  loads the stored file.
+- The buyer's AR button is enabled only for `ready`. Otherwise it is visibly disabled and
+  reads "Preparing 3D model..." (`pending` / `processing`) or "3D model unavailable"
+  (`failed`). No broken button.
+- The manual `.glb` upload on the dashboard and the automatic job write the **same two
+  fields** (`modelUrl`, `modelUrlIos`), so swapping in a real provider later changes
+  nothing else.
+- A failed product can be fixed two ways from the dashboard: attach a `.glb`, or press
+  **Retry** to run generation again.
+
+### Automatic generation through TRELLIS.2
+
+`generateModelFromImage()` in `server/src/services/modelGeneration.service.js` calls the
+public Hugging Face Space `microsoft/TRELLIS.2` (MIT licence, Gradio 6, ZeroGPU) with
+`@gradio/client`:
+
+1. `/preprocess_image` cuts the object out of its background (not GPU-metered; skipped if
+   it fails).
+2. `/generate_glb` generates the mesh on ZeroGPU and returns a `.glb` (the Space reserves
+   up to 240 s per call, `@spaces.GPU(duration=240)`).
+3. The file is saved into GridFS as `<productId>.glb` and `modelUrl` is set to
+   `/uploads/<productId>.glb`, `modelStatus` to `ready`.
+
+Set `HF_TOKEN` in `server/.env`. ZeroGPU limits, per Hugging Face's own docs
+(https://huggingface.co/docs/hub/spaces-zerogpu): **unauthenticated 2 min/day, free
+account 5 min/day, PRO 40 min/day**, resetting 24 h after first use. In practice a free
+token covers roughly **one or two product models per day** at 1024 resolution - plenty for
+a demo, not enough to bulk-import a catalogue. When the quota runs out the Space returns
+"You have exceeded your ZeroGPU runs limit"; the product lands on `failed` with that
+message saved in `modelError`, and the seller can attach a `.glb` instead.
+
+The Space returns GLB only, which is all the viewer needs - iOS Quick Look converts it on
+the fly.
+
+The product page has **one** `<model-viewer>`:
+
+```html
+<model-viewer src={modelUrl} ar ar-modes="webxr scene-viewer quick-look" camera-controls>
+```
+
+Per the model-viewer docs (https://modelviewer.dev/docs/): "Including quick-look here
+without an ios-src (our default) will generate a USDZ on the fly rather than downloading
+a separate ios-src file." And on `ios-src`: "The presence of this attribute will
+automatically enable the quick-look ar-mode, however it is no longer necessary. If
+instead the quick-look ar-mode is specified and ios-src is not specified (the default),
+then we will generate a USDZ on the fly when the AR button is pressed ... USDZ generation
+is not perfect, for instance animations are not yet supported, so in some cases supplying
+ios-src may give better results."
+
+So a product with only a GLB opens AR on both iPhone and Android. `ios-src` stays as an
+optional override (`modelUrlIos`) for models with animations or when the generated USDZ
+looks wrong; nothing in the normal flow needs a USDZ file.
