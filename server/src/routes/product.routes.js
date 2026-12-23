@@ -2,10 +2,12 @@ import { Router } from 'express';
 import {
   attachProductModel,
   createProduct,
+  deleteProduct,
   getProduct,
   listMyProducts,
   listProducts,
   retryProductModel,
+  updateProduct,
 } from '../controllers/product.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { uploadProductAssets } from '../middleware/upload.js';
@@ -19,5 +21,7 @@ router.get('/:id', getProduct);
 router.post('/', requireAuth, requireRole('seller'), uploadProductAssets, createProduct);
 router.patch('/:id/model', requireAuth, requireRole('seller'), uploadProductAssets, attachProductModel);
 router.post('/:id/model/retry', requireAuth, requireRole('seller'), retryProductModel);
+router.patch('/:id', requireAuth, requireRole('seller'), uploadProductAssets, updateProduct);
+router.delete('/:id', requireAuth, requireRole('seller'), deleteProduct);
 
 export default router;
