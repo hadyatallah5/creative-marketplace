@@ -1,0 +1,244 @@
+import Product from '../models/Product.js';
+import { enqueueModelGeneration } from '../services/modelGeneration.service.js';
+import { saveBuffer, uniqueFilename, deleteByName } from '../storage/gridfs.js';
+
+// URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
+// client reaches it through the Vite proxy or by LAN IP.
+function toPublicJSON(product) {
+  return {
+    id: product._id,
+    name: product.name,
+    description: product.description,
+    price: product.price,
+    imageUrl: product.imageUrl,
+    modelUrl: product.modelUrl,
+    modelUrlIos: product.modelUrlIos,
+    modelStatus: product.modelStatus,
+    seller: product.seller,
+    createdAt: product.createdAt,
+  };
+}
+
+// Files arrive in memory (multer) and go straight into GridFS, so they survive a
+// redeploy on hosts with an ephemeral disk. The stored value is still /uploads/<name>.
+async function storeUpload(file) {
+  if (!file) return null;
+  const filename = uniqueFilename(file.originalname);
+  await saveBuffer(file.buffer, { filename, contentType: file.mimetype });
+  return `/uploads/${filename}`;
+}
+
+// Drop a stored asset from GridFS. Stored values are root-relative ("/uploads/<name>"),
+// so the GridFS filename is the last path segment.
+async function removeStored(url) {
+  if (!url) return;
+  const filename = url.split('/').pop();
+  if (filename) await deleteByName(filename);
+}
+
+// GET /api/products - public grid
+export async function listProducts(req, res, next) {
+  try {
+    const products = await Product.find().sort({ createdAt: -1 }).populate('seller', 'name');
+    res.json({ products: products.map(toPublicJSON) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/products/:id - product detail page
+export async function getProduct(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id).populate('seller', 'name');
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/products/mine - seller dashboard
+export async function listMyProducts(req, res, next) {
+  try {
+    const products = await Product.find({ seller: req.user._id }).sort({ createdAt: -1 });
+    res.json({ products: products.map(toPublicJSON) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/products - seller only.
+// multipart/form-data: image (required), model (.glb, optional), modelIos (.usdz, optional).
+// With a manual model the product is ready immediately; without one, the background
+// generation job is started and the product sits at 'pending' -> 'processing'.
+export async function createProduct(req, res, next) {
+  try {
+    const { name, description, price } = req.body;
+    const files = req.files || {};
+    const image = files.image?.[0];
+    const model = files.model?.[0];
+    const modelIos = files.modelIos?.[0];
+
+    if (!image) return res.status(400).json({ error: 'An image file is required (field name: image)' });
+    if (!name || !description || price === undefined) {
+      return res.status(400).json({ error: 'name, description and price are required' });
+    }
+    const numericPrice = Number(price);
+    if (Number.isNaN(numericPrice) || numericPrice < 0) {
+      return res.status(400).json({ error: 'price must be a non-negative number' });
+    }
+
+    const product = await Product.create({
+      name,
+      description,
+      price: numericPrice,
+      imageUrl: await storeUpload(image),
+      modelUrl: await storeUpload(model),
+      modelUrlIos: await storeUpload(modelIos),
+      modelStatus: model ? 'ready' : 'pending',
+      seller: req.user._id,
+    });
+
+    if (!model) enqueueModelGeneration(product._id);
+
+    res.status(201).json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// PATCH /api/products/:id/model - manual 3D upload (or replacement) by the owner.
+// multipart/form-data: model (.glb, required here), modelIos (.usdz, optional).
+// Writes the same fields as the generation job.
+export async function attachProductModel(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+
+    const files = req.files || {};
+    const model = files.model?.[0];
+    const modelIos = files.modelIos?.[0];
+    if (!model) {
+      return res.status(400).json({ error: 'Upload the 3D model as .glb (field name: model)' });
+    }
+
+    // Replace the previous model revision instead of piling up GridFS files.
+    if (product.modelUrl) await deleteByName(product.modelUrl.split('/').pop());
+    product.modelUrl = await storeUpload(model);
+    if (modelIos) product.modelUrlIos = await storeUpload(modelIos);
+    product.modelStatus = 'ready';
+    product.modelError = null;
+    await product.save();
+
+    res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/products/:id/model/retry - (re)run generation from the product image
+export async function retryProductModel(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+    // 'processing' means a job is already running; 'ready' is allowed so a seller can
+    // regenerate an existing model (e.g. one built before colour baking existed).
+    if (product.modelStatus === 'processing') {
+      return res.status(409).json({ error: 'A model is already being generated for this product' });
+    }
+
+    product.modelStatus = 'pending';
+    product.modelError = null;
+    await product.save();
+    enqueueModelGeneration(product._id);
+
+    res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// PATCH /api/products/:id - owner edits the name, details, price, image and/or model.
+// multipart/form-data, every field optional: name, description, price, image, model, modelIos.
+// A replaced image or model is deleted from GridFS so no orphan revisions are left behind.
+export async function updateProduct(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+
+    const { name, description, price } = req.body;
+    const files = req.files || {};
+    const image = files.image?.[0];
+    const model = files.model?.[0];
+    const modelIos = files.modelIos?.[0];
+
+    if (name !== undefined) {
+      if (!String(name).trim()) return res.status(400).json({ error: 'name cannot be empty' });
+      product.name = String(name).trim();
+    }
+    if (description !== undefined) {
+      if (!String(description).trim()) return res.status(400).json({ error: 'description cannot be empty' });
+      product.description = String(description).trim();
+    }
+    if (price !== undefined && price !== '') {
+      const numericPrice = Number(price);
+      if (Number.isNaN(numericPrice) || numericPrice < 0) {
+        return res.status(400).json({ error: 'price must be a non-negative number' });
+      }
+      product.price = numericPrice;
+    }
+
+    // Store the new file before dropping the old one, so a failed write can never
+    // leave the product pointing at an image that is already gone.
+    if (image) {
+      const previous = product.imageUrl;
+      product.imageUrl = await storeUpload(image);
+      await removeStored(previous);
+    }
+    if (model) {
+      const previous = product.modelUrl;
+      product.modelUrl = await storeUpload(model);
+      product.modelStatus = 'ready';
+      product.modelError = null;
+      await removeStored(previous);
+    }
+    if (modelIos) {
+      const previous = product.modelUrlIos;
+      product.modelUrlIos = await storeUpload(modelIos);
+      await removeStored(previous);
+    }
+
+    await product.save();
+    res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// DELETE /api/products/:id - owner removes a product and every file stored for it.
+export async function deleteProduct(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only delete your own products' });
+    }
+
+    const assets = [product.imageUrl, product.modelUrl, product.modelUrlIos];
+    await product.deleteOne();
+    for (const url of assets) await removeStored(url);
+
+    res.json({ deleted: true, id: req.params.id });
+  } catch (err) {
+    next(err);
+  }
+}
