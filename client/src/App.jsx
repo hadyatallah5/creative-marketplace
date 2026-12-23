@@ -7,6 +7,7 @@ import Register from './pages/Register.jsx';
 import Products from './pages/Products.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
 import SellerDashboard from './pages/SellerDashboard.jsx';
+import { initialOf } from './format.js';
 
 export default function App() {
   const { user, logout } = useAuth();
@@ -19,30 +20,51 @@ export default function App() {
 
   return (
     <>
-      <header className="topbar">
-        <Link to="/" className="brand">
-          <CartIcon />
-          Creative
-        </Link>
-        <nav>
-          {user ? (
-            <>
-              <span className="who">
-                {user.name} ({user.role})
-              </span>
-              {user.role === 'seller' && <Link to="/seller">Dashboard</Link>}
-              <button type="button" onClick={handleLogout}>Log out</button>
-            </>
-          ) : (
-            <>
-              <Link to="/login">Log in</Link>
-              <Link to="/register">Register</Link>
-            </>
-          )}
-        </nav>
+      <header className="site-header">
+        <div className="header-inner">
+          <Link to="/" className="brand">
+            <span className="brand-mark">
+              <CartIcon size={20} />
+            </span>
+            Creative
+          </Link>
+
+          <nav className="nav">
+            {user ? (
+              <>
+                <span className="user-chip" title={`${user.name} (${user.role})`}>
+                  <span className="avatar" aria-hidden="true">
+                    {initialOf(user.name)}
+                  </span>
+                  <span className="user-meta">
+                    <span className="user-name">{user.name}</span>
+                    <span className="user-role">{user.role}</span>
+                  </span>
+                </span>
+                {user.role === 'seller' && (
+                  <Link to="/seller" className="btn btn-primary btn-sm">
+                    Dashboard
+                  </Link>
+                )}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
+                  Log out
+                </button>
+              </>
+            ) : (
+              <>
+                <Link to="/login" className="btn btn-primary btn-sm">
+                  Log in
+                </Link>
+                <Link to="/register" className="btn btn-secondary btn-sm">
+                  Register
+                </Link>
+              </>
+            )}
+          </nav>
+        </div>
       </header>
 
-      <main>
+      <main className="site-main">
         <Routes>
           <Route path="/" element={<Products />} />
           <Route path="/products/:id" element={<ProductDetail />} />
@@ -54,6 +76,30 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+
+      <footer className="site-footer">
+        <div className="footer-inner">
+          <div className="footer-brand">
+            <Link to="/" className="brand">
+              <span className="brand-mark">
+                <CartIcon size={20} />
+              </span>
+              Creative
+            </Link>
+            <p className="footer-note">
+              A small marketplace for creative pieces. Look at a product in 3D, then pay on
+              delivery.
+            </p>
+          </div>
+          <nav className="footer-links">
+            <Link to="/">Products</Link>
+            {user?.role === 'seller' && <Link to="/seller">Dashboard</Link>}
+            {!user && <Link to="/login">Log in</Link>}
+            {!user && <Link to="/register">Register</Link>}
+          </nav>
+        </div>
+        <p className="footer-copy">© {new Date().getFullYear()} Creative</p>
+      </footer>
     </>
   );
 }
