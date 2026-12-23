@@ -27,31 +27,47 @@ export default function Login() {
   }
 
   return (
-    <form className="card form" onSubmit={handleSubmit}>
-      <h1>Log in</h1>
+    <div className="auth">
+      <form className="card form auth-card" onSubmit={handleSubmit}>
+        <div className="page-head">
+          <h1>Log in</h1>
+          <p className="lede">Welcome back. Sign in to shop, or to manage your products.</p>
+        </div>
 
-      <label>
-        Email
-        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      </label>
-      <label>
-        Password
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-      </label>
+        <label className="field">
+          <span>Email</span>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            autoComplete="email"
+            required
+          />
+        </label>
 
-      {error && <p className="error">{error}</p>}
+        <label className="field">
+          <span>Password</span>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Your password"
+            autoComplete="current-password"
+            required
+          />
+        </label>
 
-      <button type="submit" disabled={busy}>
-        {busy ? 'Logging in...' : 'Log in'}
-      </button>
-      <p className="muted">
-        No account yet? <Link to="/register">Register</Link>
-      </p>
-    </form>
+        {error && <p className="error">{error}</p>}
+
+        <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+          {busy ? 'Logging in...' : 'Log in'}
+        </button>
+
+        <p className="auth-foot">
+          No account yet? <Link to="/register">Register</Link>
+        </p>
+      </form>
+    </div>
   );
 }

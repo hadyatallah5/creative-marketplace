@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, assetUrl } from '../api.js';
+import { formatPrice } from '../format.js';
 
 const EMPTY_FORM = { name: '', description: '', price: '' };
 
@@ -107,6 +108,14 @@ export default function SellerDashboard() {
     }
   }
 
+  async function regenerateModel(product) {
+    const sure = window.confirm(
+      `Regenerate the 3D model for "${product.name}" from its image? This replaces the current model.`
+    );
+    if (!sure) return;
+    await retryModel(product.id);
+  }
+
   function startEdit(product) {
     setError('');
     setNotice('');
@@ -172,128 +181,201 @@ export default function SellerDashboard() {
 
   return (
     <>
-      <h1>Seller dashboard</h1>
+      <div className="dash-head">
+        <div className="page-head" style={{ marginBottom: 0 }}>
+          <h1>Seller dashboard</h1>
+          <p className="lede">Add a product, watch its 3D model, and keep the listing up to date.</p>
+        </div>
+      </div>
 
-      <form className="card form" onSubmit={handleSubmit}>
+      <form className="card form dash-card" onSubmit={handleSubmit}>
         <h2>Add a product</h2>
-        <label>
-          Name
-          <input value={form.name} onChange={update('name')} required />
-        </label>
-        <label>
-          Details
-          <textarea value={form.description} onChange={update('description')} rows={3} required />
-        </label>
-        <label>
-          Price (EGP)
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            value={form.price}
-            onChange={update('price')}
-            required
-          />
-        </label>
-        <label>
-          Image
-          <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files[0] || null)} required />
-        </label>
-        <label>
-          3D model (.glb, optional)
-          <input type="file" accept=".glb,.gltf" onChange={(e) => setModel(e.target.files[0] || null)} />
-        </label>
-        <p className="muted">
-          Skip the 3D files to let the backend generate the model in the background. Upload a
-          .glb to skip generation and go straight to ready.
-        </p>
+
+        <div className="form-grid">
+          <label className="field">
+            <span>Name</span>
+            <input value={form.name} onChange={update('name')} placeholder="Wooden stool" required />
+          </label>
+
+          <label className="field">
+            <span>Price (EGP)</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.price}
+              onChange={update('price')}
+              placeholder="1250"
+              required
+            />
+          </label>
+
+          <label className="field span-2">
+            <span>Details</span>
+            <textarea
+              value={form.description}
+              onChange={update('description')}
+              rows={3}
+              placeholder="What it is, what it is made of, the size."
+              required
+            />
+          </label>
+
+          <label className="field">
+            <span>Image</span>
+            <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files[0] || null)} required />
+          </label>
+
+          <label className="field">
+            <span>3D model (.glb, optional)</span>
+            <input type="file" accept=".glb,.gltf" onChange={(e) => setModel(e.target.files[0] || null)} />
+          </label>
+
+          <p className="field-note span-2">
+            Skip the 3D files to let the backend generate the model in the background. Upload a
+            .glb to skip generation and go straight to ready.
+          </p>
+        </div>
 
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
 
-        <button type="submit" disabled={busy}>
-          {busy ? 'Saving...' : 'Add product'}
-        </button>
+        <div className="form-actions">
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Saving...' : 'Add product'}
+          </button>
+        </div>
       </form>
 
-      <h2>Your products</h2>
+      <div className="section-head">
+        <h2>Your products</h2>
+        {products.length > 0 && (
+          <span className="muted">
+            {products.length} {products.length === 1 ? 'product' : 'products'}
+          </span>
+        )}
+      </div>
+
       {products.length === 0 ? (
-        <p className="muted">Nothing yet.</p>
+        <div className="empty">
+          <h2>Nothing here yet</h2>
+          <p>Add your first product above. It shows up on the shop as soon as it is saved.</p>
+        </div>
       ) : (
-        <ul className="plain-list">
+        <ul className="seller-list">
           {products.map((product) => (
-            <li key={product.id} className={editing?.id === product.id ? 'editing' : undefined}>
-              <div className="row">
-                <img src={assetUrl(product.imageUrl)} alt="" width="48" height="48" />
-                <span>{product.name}</span>
-                <span className="price">{product.price} EGP</span>
-                <span className={`status status-${product.modelStatus}`}>
-                  {STATUS_TEXT[product.modelStatus] || product.modelStatus}
-                </span>
-                {product.modelStatus !== 'ready' && (
-                  <>
-                    <label className="upload-inline">
-                      Attach .glb
-                      <input
-                        type="file"
-                        accept=".glb,.gltf"
-                        onChange={(e) => attachModel(product.id, e.target.files[0])}
-                      />
-                    </label>
-                    <button type="button" onClick={() => retryModel(product.id)}>
-                      Retry
+            <li key={product.id} className={`seller-row${editing?.id === product.id ? ' editing' : ''}`}>
+              <div className="seller-head">
+                <img className="thumb" src={assetUrl(product.imageUrl)} alt="" width="64" height="64" />
+
+                <div className="seller-main">
+                  <span className="seller-title">{product.name}</span>
+                  <span className="seller-meta">
+                    <span className="seller-price">{formatPrice(product.price)}</span>
+                    <span className={`pill pill-${product.modelStatus}`}>
+                      {STATUS_TEXT[product.modelStatus] || product.modelStatus}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="row-actions">
+                  {product.modelStatus !== 'ready' && (
+                    <>
+                      <label className="upload-inline">
+                        Attach .glb
+                        <input
+                          type="file"
+                          accept=".glb,.gltf"
+                          onChange={(e) => attachModel(product.id, e.target.files[0])}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => retryModel(product.id)}
+                      >
+                        Retry
+                      </button>
+                    </>
+                  )}
+                  {product.modelStatus === 'ready' && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => regenerateModel(product)}
+                    >
+                      Regenerate 3D
                     </button>
-                  </>
-                )}
-                <span className="row-actions">
-                  <button type="button" onClick={() => startEdit(product)}>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => startEdit(product)}
+                  >
                     {editing?.id === product.id ? 'Close' : 'Edit'}
                   </button>
-                  <button type="button" onClick={() => deleteProduct(product)}>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => deleteProduct(product)}
+                  >
                     Delete
                   </button>
-                </span>
+                </div>
               </div>
 
               {editing?.id === product.id && (
                 <form className="form edit-form" onSubmit={handleEditSubmit}>
                   <h3>Edit product</h3>
-                  <label>
-                    Name
-                    <input value={editing.name} onChange={updateEdit('name')} required />
-                  </label>
-                  <label>
-                    Details
-                    <textarea value={editing.description} onChange={updateEdit('description')} rows={3} required />
-                  </label>
-                  <label>
-                    Price (EGP)
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={editing.price}
-                      onChange={updateEdit('price')}
-                      required
-                    />
-                  </label>
-                  <label>
-                    Replace image
-                    <input type="file" accept="image/*" onChange={(e) => setEditImage(e.target.files[0] || null)} />
-                  </label>
-                  <label>
-                    Replace 3D model (.glb)
-                    <input type="file" accept=".glb,.gltf" onChange={(e) => setEditModel(e.target.files[0] || null)} />
-                  </label>
-                  <p className="muted">
-                    Leave a file empty to keep the current one. A new .glb replaces the model and marks
-                    the product 3D ready.
-                  </p>
-                  <div className="row-actions">
-                    <button type="submit" disabled={editBusy}>
+                  <div className="form-grid">
+                    <label className="field">
+                      <span>Name</span>
+                      <input value={editing.name} onChange={updateEdit('name')} required />
+                    </label>
+
+                    <label className="field">
+                      <span>Price (EGP)</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editing.price}
+                        onChange={updateEdit('price')}
+                        required
+                      />
+                    </label>
+
+                    <label className="field span-2">
+                      <span>Details</span>
+                      <textarea
+                        value={editing.description}
+                        onChange={updateEdit('description')}
+                        rows={3}
+                        required
+                      />
+                    </label>
+
+                    <label className="field">
+                      <span>Replace image</span>
+                      <input type="file" accept="image/*" onChange={(e) => setEditImage(e.target.files[0] || null)} />
+                    </label>
+
+                    <label className="field">
+                      <span>Replace 3D model (.glb)</span>
+                      <input type="file" accept=".glb,.gltf" onChange={(e) => setEditModel(e.target.files[0] || null)} />
+                    </label>
+
+                    <p className="field-note span-2">
+                      Leave a file empty to keep the current one. A new .glb replaces the model and
+                      marks the product 3D ready.
+                    </p>
+                  </div>
+
+                  <div className="form-actions">
+                    <button type="submit" className="btn btn-primary" disabled={editBusy}>
                       {editBusy ? 'Saving...' : 'Save changes'}
                     </button>
-                    <button type="button" onClick={cancelEdit} disabled={editBusy}>
+                    <button type="button" className="btn btn-ghost" onClick={cancelEdit} disabled={editBusy}>
                       Cancel
                     </button>
                   </div>

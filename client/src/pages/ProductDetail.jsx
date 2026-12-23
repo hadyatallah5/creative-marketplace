@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, assetUrl } from '../api.js';
+import { formatPrice } from '../format.js';
 
 const STATUS_LABEL = {
   pending: 'Preparing 3D model...',
@@ -10,9 +11,11 @@ const STATUS_LABEL = {
 
 export default function ProductDetail() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const [product, setProduct] = useState(null);
   const [error, setError] = useState('');
-  const [showAr, setShowAr] = useState(false);
+  // "View in AR" on a product card links here with ?ar=1 and opens the panel.
+  const [showAr, setShowAr] = useState(searchParams.get('ar') === '1');
 
   useEffect(() => {
     api(`/products/${id}`, { auth: false })
@@ -21,54 +24,87 @@ export default function ProductDetail() {
   }, [id]);
 
   if (error) return <p className="error">{error}</p>;
-  if (!product) return <p>Loading...</p>;
+  if (!product) return <p className="loading">Loading...</p>;
 
   const glb = assetUrl(product.modelUrl);
   // ios-src is optional: with ar-modes including quick-look and no ios-src,
   // model-viewer generates the USDZ on the fly when AR is pressed.
   const usdz = assetUrl(product.modelUrlIos);
   const ready = product.modelStatus === 'ready' && Boolean(glb);
+  const arLabel = ready ? 'View in your room' : STATUS_LABEL[product.modelStatus] || 'Preparing 3D model...';
 
   return (
-    <article className="card detail">
-      <Link to="/" className="muted">&larr; Back to products</Link>
-      <h1>{product.name}</h1>
-      <img src={assetUrl(product.imageUrl)} alt={product.name} className="hero" />
-      <p className="price">{product.price} EGP</p>
-      <p>{product.description}</p>
-      <p className="cod">Payment on delivery.</p>
-      {product.seller?.name && <p className="muted">Sold by {product.seller.name}</p>}
+    <article>
+      <Link to="/" className="back-link">
+        &larr; All products
+      </Link>
 
-      <button
-        type="button"
-        onClick={() => setShowAr((open) => !open)}
-        disabled={!ready}
-        title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
-      >
-        {ready ? 'AR' : STATUS_LABEL[product.modelStatus] || 'Preparing 3D model...'}
-      </button>
-
-      {ready && showAr && (
-        <div className="ar-panel">
-          {/* One viewer covers both platforms: WebXR / Scene Viewer on Android,
-              Quick Look on iOS (USDZ built on the fly from the GLB). */}
-          <model-viewer
-            src={glb}
-            ios-src={usdz || undefined}
-            alt={product.name}
-            ar
-            ar-modes="webxr scene-viewer quick-look"
-            camera-controls
-            poster={assetUrl(product.imageUrl)}
-            style={{ width: '100%', height: '420px' }}
-          >
-            <button slot="ar-button" className="ar-button">
-              View in your room
-            </button>
-          </model-viewer>
-          <p className="muted">Opens AR on iPhone (Quick Look) and Android (WebXR or Scene Viewer).</p>
+      <div className="detail-grid">
+        <div className="detail-media">
+          <img src={assetUrl(product.imageUrl)} alt={product.name} />
         </div>
-      )}
+
+        <div className="detail-info">
+          <h1>{product.name}</h1>
+          <p className="price-tag">{formatPrice(product.price)}</p>
+          {product.description && <p className="detail-desc">{product.description}</p>}
+
+          <ul className="facts">
+            <li>
+              <span className="fact-label">Payment</span>
+              <span className="fact-value">Cash on delivery</span>
+            </li>
+            {product.seller?.name && (
+              <li>
+                <span className="fact-label">Sold by</span>
+                <span className="fact-value">{product.seller.name}</span>
+              </li>
+            )}
+            <li>
+              <span className="fact-label">3D preview</span>
+              <span className="fact-value">{ready ? 'Ready' : 'Not ready yet'}</span>
+            </li>
+          </ul>
+
+          <div className="detail-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowAr((open) => !open)}
+              disabled={!ready}
+              title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
+            >
+              {ready ? (showAr ? 'Hide 3D preview' : 'View in your room') : arLabel}
+            </button>
+          </div>
+
+          {ready && showAr && (
+            <div className="ar-panel">
+              {/* One viewer covers both platforms: WebXR / Scene Viewer on Android,
+                  Quick Look on iOS (USDZ built on the fly from the GLB). */}
+              <div className="ar-viewer">
+                <model-viewer
+                  src={glb}
+                  ios-src={usdz || undefined}
+                  alt={product.name}
+                  ar
+                  ar-modes="webxr scene-viewer quick-look"
+                  camera-controls
+                  poster={assetUrl(product.imageUrl)}
+                  style={{ width: '100%', height: '100%' }}
+                >
+                  <button slot="ar-button" className="ar-button">
+                    View in your room
+                  </button>
+                </model-viewer>
+              </div>
+              <p className="muted">
+                Opens AR on iPhone (Quick Look) and Android (WebXR or Scene Viewer).
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
     </article>
   );
 }

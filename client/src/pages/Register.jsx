@@ -34,64 +34,90 @@ export default function Register() {
   }
 
   return (
-    <form className="card form" onSubmit={handleSubmit}>
-      <h1>Create an account</h1>
+    <div className="auth">
+      <form className="card form auth-card" onSubmit={handleSubmit}>
+        <div className="page-head">
+          <h1>Create an account</h1>
+          <p className="lede">Shop the collection, or open a seller dashboard.</p>
+        </div>
 
-      <label>
-        Name
-        <input value={form.name} onChange={update('name')} required />
-      </label>
-      <label>
-        Email
-        <input type="email" value={form.email} onChange={update('email')} required />
-      </label>
-      <label>
-        Password
-        <input
-          type="password"
-          value={form.password}
-          onChange={update('password')}
-          minLength={6}
-          required
-        />
-      </label>
-      <label>
-        Phone
-        <input value={form.phone} onChange={update('phone')} required />
-      </label>
-
-      <fieldset>
-        <legend>I am a</legend>
-        <label className="inline">
-          <input
-            type="radio"
-            name="role"
-            value="buyer"
-            checked={form.role === 'buyer'}
-            onChange={update('role')}
-          />
-          Buyer
+        <label className="field">
+          <span>Name</span>
+          <input value={form.name} onChange={update('name')} autoComplete="name" required />
         </label>
-        <label className="inline">
+
+        <label className="field">
+          <span>Email</span>
           <input
-            type="radio"
-            name="role"
-            value="seller"
-            checked={form.role === 'seller'}
-            onChange={update('role')}
+            type="email"
+            value={form.email}
+            onChange={update('email')}
+            placeholder="you@example.com"
+            autoComplete="email"
+            required
           />
-          Seller
         </label>
-      </fieldset>
 
-      {error && <p className="error">{error}</p>}
+        <label className="field">
+          <span>Password</span>
+          <input
+            type="password"
+            value={form.password}
+            onChange={update('password')}
+            minLength={6}
+            placeholder="At least 6 characters"
+            autoComplete="new-password"
+            required
+          />
+        </label>
 
-      <button type="submit" disabled={busy}>
-        {busy ? 'Creating...' : 'Create account'}
-      </button>
-      <p className="muted">
-        Already registered? <Link to="/login">Log in</Link>
-      </p>
-    </form>
+        <label className="field">
+          <span>Phone</span>
+          <input
+            value={form.phone}
+            onChange={update('phone')}
+            placeholder="01xxxxxxxxx"
+            autoComplete="tel"
+            required
+          />
+        </label>
+
+        <fieldset className="role-group">
+          <legend>I am a</legend>
+          <div className="segmented">
+            <label className="seg">
+              <input
+                type="radio"
+                name="role"
+                value="buyer"
+                checked={form.role === 'buyer'}
+                onChange={update('role')}
+              />
+              <span>Buyer</span>
+            </label>
+            <label className="seg">
+              <input
+                type="radio"
+                name="role"
+                value="seller"
+                checked={form.role === 'seller'}
+                onChange={update('role')}
+              />
+              <span>Seller</span>
+            </label>
+          </div>
+        </fieldset>
+
+        {error && <p className="error">{error}</p>}
+
+        <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+          {busy ? 'Creating...' : 'Create account'}
+        </button>
+
+        <p className="auth-foot">
+          Already registered? <Link to="/login">Log in</Link>
+        </p>
+      </form>
+    </div>
   );
 }
