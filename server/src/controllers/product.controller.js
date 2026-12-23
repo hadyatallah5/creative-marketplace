@@ -28,6 +28,14 @@ async function storeUpload(file) {
   return `/uploads/${filename}`;
 }
 
+// Drop a stored asset from GridFS. Stored values are root-relative ("/uploads/<name>"),
+// so the GridFS filename is the last path segment.
+async function removeStored(url) {
+  if (!url) return;
+  const filename = url.split('/').pop();
+  if (filename) await deleteByName(filename);
+}
+
 // GET /api/products - public grid
 export async function listProducts(req, res, next) {
   try {
@@ -149,6 +157,85 @@ export async function retryProductModel(req, res, next) {
     enqueueModelGeneration(product._id);
 
     res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// PATCH /api/products/:id - owner edits the name, details, price, image and/or model.
+// multipart/form-data, every field optional: name, description, price, image, model, modelIos.
+// A replaced image or model is deleted from GridFS so no orphan revisions are left behind.
+export async function updateProduct(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+
+    const { name, description, price } = req.body;
+    const files = req.files || {};
+    const image = files.image?.[0];
+    const model = files.model?.[0];
+    const modelIos = files.modelIos?.[0];
+
+    if (name !== undefined) {
+      if (!String(name).trim()) return res.status(400).json({ error: 'name cannot be empty' });
+      product.name = String(name).trim();
+    }
+    if (description !== undefined) {
+      if (!String(description).trim()) return res.status(400).json({ error: 'description cannot be empty' });
+      product.description = String(description).trim();
+    }
+    if (price !== undefined && price !== '') {
+      const numericPrice = Number(price);
+      if (Number.isNaN(numericPrice) || numericPrice < 0) {
+        return res.status(400).json({ error: 'price must be a non-negative number' });
+      }
+      product.price = numericPrice;
+    }
+
+    // Store the new file before dropping the old one, so a failed write can never
+    // leave the product pointing at an image that is already gone.
+    if (image) {
+      const previous = product.imageUrl;
+      product.imageUrl = await storeUpload(image);
+      await removeStored(previous);
+    }
+    if (model) {
+      const previous = product.modelUrl;
+      product.modelUrl = await storeUpload(model);
+      product.modelStatus = 'ready';
+      product.modelError = null;
+      await removeStored(previous);
+    }
+    if (modelIos) {
+      const previous = product.modelUrlIos;
+      product.modelUrlIos = await storeUpload(modelIos);
+      await removeStored(previous);
+    }
+
+    await product.save();
+    res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// DELETE /api/products/:id - owner removes a product and every file stored for it.
+export async function deleteProduct(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only delete your own products' });
+    }
+
+    const assets = [product.imageUrl, product.modelUrl, product.modelUrlIos];
+    await product.deleteOne();
+    for (const url of assets) await removeStored(url);
+
+    res.json({ deleted: true, id: req.params.id });
   } catch (err) {
     next(err);
   }
