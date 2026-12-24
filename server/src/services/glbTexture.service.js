@@ -39,6 +39,7 @@ const CHUNK_BIN = 0x004e4942;
 const DEFAULT_TEXTURE = 1024;
 const MIN_CELL = 4;
 const MAX_CELL = 64;
+const MAX_TEXTURE = 4096;
 
 const COMPONENT = {
   5120: { size: 1, read: (v) => v.readInt8(0), norm: 127 },
@@ -416,6 +417,85 @@ function morton3(x, y, z) {
 }
 
 /**
+ * Cluster-decimate a welded coloured mesh.
+ *
+ * InstantMesh returns marching-cubes output at 100k-120k triangles. Baking that into a
+ * texture needs one vertex per triangle corner, so the GLB grows from 2 MB to 13 MB -
+ * slow on a phone and pointless for a product shot. Vertices are snapped to a regular
+ * grid, each occupied cell becomes one vertex (averaged position and colour), and
+ * triangles that collapse are dropped. The silhouette survives; the file shrinks 3-4x.
+ */
+function decimateMesh(mesh, targetTriangles) {
+  const { positions, colours, triangles } = mesh;
+  const current = triangles.length / 3;
+  if (!targetTriangles || current <= targetTriangles) return mesh;
+
+  const n = positions.length / 3;
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i += 1) {
+    for (let c = 0; c < 3; c += 1) {
+      const v = positions[i * 3 + c];
+      if (v < min[c]) min[c] = v;
+      if (v > max[c]) max[c] = v;
+    }
+  }
+  const maxDim = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 1;
+  // Triangles per occupied cell average about two, hence the 2x on the target.
+  const grid = Math.max(8, Math.round(Math.cbrt(targetTriangles * 2) * 2.2));
+  const cell = maxDim / grid;
+
+  const seen = new Map();
+  const cluster = new Int32Array(n);
+  const sums = [];
+  for (let i = 0; i < n; i += 1) {
+    const gx = Math.floor((positions[i * 3] - min[0]) / cell);
+    const gy = Math.floor((positions[i * 3 + 1] - min[1]) / cell);
+    const gz = Math.floor((positions[i * 3 + 2] - min[2]) / cell);
+    const key = `${gx},${gy},${gz}`;
+    let at = seen.get(key);
+    if (at === undefined) {
+      at = sums.length / 7;
+      seen.set(key, at);
+      sums.push(0, 0, 0, 0, 0, 0, 0);
+    }
+    cluster[i] = at;
+    sums[at * 7] += positions[i * 3];
+    sums[at * 7 + 1] += positions[i * 3 + 1];
+    sums[at * 7 + 2] += positions[i * 3 + 2];
+    sums[at * 7 + 3] += colours[i * 3];
+    sums[at * 7 + 4] += colours[i * 3 + 1];
+    sums[at * 7 + 5] += colours[i * 3 + 2];
+    sums[at * 7 + 6] += 1;
+  }
+
+  const count = sums.length / 7;
+  const outPositions = new Float64Array(count * 3);
+  const outColours = new Float64Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    const k = sums[i * 7 + 6] || 1;
+    for (let c = 0; c < 3; c += 1) {
+      outPositions[i * 3 + c] = sums[i * 7 + c] / k;
+      outColours[i * 3 + c] = sums[i * 7 + 3 + c] / k;
+    }
+  }
+
+  const outTriangles = [];
+  for (let t = 0; t < current; t += 1) {
+    const a = cluster[triangles[t * 3]];
+    const b = cluster[triangles[t * 3 + 1]];
+    const c = cluster[triangles[t * 3 + 2]];
+    if (a === b || b === c || a === c) continue;
+    outTriangles.push(a, b, c);
+  }
+  return {
+    positions: outPositions,
+    colours: outColours,
+    triangles: Uint32Array.from(outTriangles),
+  };
+}
+
+/**
  * Bake COLOR_0 vertex colours into an embedded PNG texture.
  *
  * Returns a new GLB buffer. Throws when the mesh has no vertex colours (there is
@@ -426,6 +506,7 @@ function morton3(x, y, z) {
  *   smoothingPasses  Laplacian passes over the vertex colours before baking
  *   smoothingLambda  per-pass weight of the neighbour average (0..1)
  *   normals          write smooth normals (default true)
+ *   targetTriangles  decimate to about this many triangles before baking (0 = keep)
  */
 export function bakeVertexColorsToTexture(glbBuffer, options = {}) {
   const textureSize = options.textureSize ?? DEFAULT_TEXTURE;
@@ -441,7 +522,8 @@ export function bakeVertexColorsToTexture(glbBuffer, options = {}) {
 
   if (json.images?.length || json.textures?.length) return glbBuffer;
 
-  const mesh = readColouredMesh(json, bin);
+  let mesh = readColouredMesh(json, bin);
+  if (options.targetTriangles) mesh = decimateMesh(mesh, options.targetTriangles);
   const weldedCount = mesh.positions.length / 3;
   const triangleCount = mesh.triangles.length / 3;
   if (weldedCount === 0 || triangleCount === 0) {
@@ -463,12 +545,22 @@ export function bakeVertexColorsToTexture(glbBuffer, options = {}) {
   // Atlas layout: a grid of square cells, one per triangle, inside a power-of-two
   // square. Power-of-two matters: every viewer then builds a complete mip chain, and
   // older GLES drivers refuse mipmaps on anything else.
-  const cell = Math.max(MIN_CELL, Math.min(MAX_CELL, Math.floor(textureSize / Math.ceil(Math.sqrt(triangleCount)))));
-  const cols = Math.floor(textureSize / cell);
+  // Cells per triangle shrink as the mesh gets denser. When the requested atlas is too
+  // small for MIN_CELL, grow it (up to MAX_TEXTURE) instead of throwing: a mesh with
+  // more than ~65k triangles used to fail here, and the caller then stored the raw
+  // untextured GLB, which is what made models render as flat black metal.
+  let size = textureSize;
+  let cell = Math.floor(size / Math.ceil(Math.sqrt(triangleCount)));
+  while (cell < MIN_CELL && size < MAX_TEXTURE) {
+    size *= 2;
+    cell = Math.floor(size / Math.ceil(Math.sqrt(triangleCount)));
+  }
+  cell = Math.max(2, Math.min(MAX_CELL, cell));
+  const cols = Math.floor(size / cell);
   const rows = Math.ceil(triangleCount / cols);
-  if (rows > cols) throw new Error(`Too many triangles (${triangleCount}) for a ${textureSize}px atlas`);
-  const width = textureSize;
-  const height = textureSize;
+  if (rows > cols) throw new Error(`Too many triangles (${triangleCount}) for a ${size}px atlas`);
+  const width = size;
+  const height = size;
   const rgb = Buffer.alloc(width * height * 3, 0);
 
   // One vertex per triangle corner: this is what lets every triangle own its UVs.
@@ -660,4 +752,147 @@ function linearToSrgb(value) {
 function clamp01(value) {
   if (Number.isNaN(value)) return 0;
   return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * Last-resort repair for a GLB that could not be baked.
+ *
+ * A glTF primitive with no material gets the spec's defaults: metallicFactor 1,
+ * roughnessFactor 1. In a viewer that means a fully metallic, fully rough surface lit
+ * only by the environment - a black product comes out flat black with no detail, a
+ * white one comes out grey and washed out. Every model from the image-to-3D provider is
+ * in exactly that state (POSITION + COLOR_0, no material, no normals).
+ *
+ * This keeps the vertex colours, gives every primitive a matte non-metallic material and
+ * writes smooth normals where the mesh has none, so the browser preview is at least
+ * correct even when the texture bake fails. AR viewers still ignore COLOR_0 - only a
+ * real texture fixes AR - so this is a fallback, not a replacement for baking.
+ */
+export function ensureDisplayableMaterial(glbBuffer) {
+  const { json, bin } = parseGlb(glbBuffer);
+  let changed = false;
+
+  if (!Array.isArray(json.materials) || json.materials.length === 0) {
+    json.materials = [
+      {
+        name: 'display',
+        doubleSided: true,
+        pbrMetallicRoughness: {
+          baseColorFactor: [1, 1, 1, 1],
+          metallicFactor: 0,
+          roughnessFactor: 0.9,
+        },
+      },
+    ];
+    changed = true;
+  } else {
+    for (const material of json.materials) {
+      material.pbrMetallicRoughness = material.pbrMetallicRoughness || {};
+      const pbr = material.pbrMetallicRoughness;
+      // Only fill in what the file leaves undefined; an explicit value wins.
+      if (pbr.metallicFactor === undefined) {
+        pbr.metallicFactor = 0;
+        changed = true;
+      }
+      if (pbr.roughnessFactor === undefined) {
+        pbr.roughnessFactor = 0.9;
+        changed = true;
+      }
+    }
+  }
+
+  const extraViews = [];
+  const extraAccessors = [];
+  let cursor = bin.length + ((4 - (bin.length % 4)) % 4);
+  let padding = cursor - bin.length;
+  const appended = [];
+
+  for (const mesh of json.meshes || []) {
+    for (const primitive of mesh.primitives || []) {
+      if (primitive.material === undefined) {
+        primitive.material = 0;
+        changed = true;
+      }
+      if ((primitive.mode ?? 4) !== 4) continue;
+      if (primitive.attributes?.NORMAL !== undefined) continue;
+      if (primitive.attributes?.POSITION === undefined) continue;
+
+      const pos = readAccessor(json, bin, primitive.attributes.POSITION);
+      const vertexCount = pos.count;
+      let corners;
+      if (primitive.indices !== undefined) {
+        const idx = readAccessor(json, bin, primitive.indices);
+        corners = idx.values;
+      } else {
+        corners = Array.from({ length: vertexCount }, (_, i) => i);
+      }
+
+      const normals = new Float64Array(vertexCount * 3);
+      for (let i = 0; i + 2 < corners.length; i += 3) {
+        const a = corners[i] * 3;
+        const b = corners[i + 1] * 3;
+        const c = corners[i + 2] * 3;
+        const abx = pos.values[b] - pos.values[a];
+        const aby = pos.values[b + 1] - pos.values[a + 1];
+        const abz = pos.values[b + 2] - pos.values[a + 2];
+        const acx = pos.values[c] - pos.values[a];
+        const acy = pos.values[c + 1] - pos.values[a + 1];
+        const acz = pos.values[c + 2] - pos.values[a + 2];
+        const nx = aby * acz - abz * acy;
+        const ny = abz * acx - abx * acz;
+        const nz = abx * acy - aby * acx;
+        for (const v of [a, b, c]) {
+          normals[v] += nx;
+          normals[v + 1] += ny;
+          normals[v + 2] += nz;
+        }
+      }
+      for (let v = 0; v < vertexCount; v += 1) {
+        const x = normals[v * 3];
+        const y = normals[v * 3 + 1];
+        const z = normals[v * 3 + 2];
+        const len = Math.hypot(x, y, z) || 1;
+        normals[v * 3] = x / len;
+        normals[v * 3 + 1] = y / len;
+        normals[v * 3 + 2] = z / len;
+      }
+
+      const buffer = Buffer.from(normals.buffer);
+      json.bufferViews = json.bufferViews || [];
+      json.accessors = json.accessors || [];
+      const viewIndex = json.bufferViews.length + extraViews.length;
+      extraViews.push({ buffer: 0, byteOffset: cursor, byteLength: buffer.length, target: 34962 });
+      extraAccessors.push({
+        bufferView: viewIndex,
+        componentType: 5126,
+        count: vertexCount,
+        type: 'VEC3',
+      });
+      appended.push(buffer);
+      cursor += buffer.length;
+      cursor += (4 - (cursor % 4)) % 4;
+      primitive.attributes.NORMAL = (json.accessors.length || 0) + extraAccessors.length - 1;
+      changed = true;
+    }
+  }
+
+  if (!changed) return glbBuffer;
+
+  let outBin = bin;
+  if (appended.length) {
+    const grown = Buffer.alloc(cursor, 0);
+    bin.copy(grown, 0);
+    let at = bin.length + padding;
+    for (const buffer of appended) {
+      buffer.copy(grown, at);
+      at += buffer.length + ((4 - (buffer.length % 4)) % 4);
+    }
+    outBin = grown;
+    json.bufferViews.push(...extraViews);
+    json.accessors.push(...extraAccessors);
+    json.buffers = json.buffers?.length ? json.buffers : [{ byteLength: 0 }];
+    json.buffers[0].byteLength = outBin.length;
+  }
+
+  return buildGlb(json, outBin);
 }

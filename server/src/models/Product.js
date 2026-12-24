@@ -19,6 +19,10 @@ const productSchema = new mongoose.Schema(
     modelStatus: { type: String, enum: MODEL_STATUSES, default: 'pending', index: true },
     modelError: { type: String, default: null },
 
+    // When the stored GLB was last checked and given a real texture. Unset means never
+    // checked, which is how the boot repair finds models made before the bake worked.
+    modelBakedAt: { type: Date, default: null },
+
     seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   },
   { timestamps: true }

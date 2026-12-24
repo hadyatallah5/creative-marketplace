@@ -54,6 +54,19 @@ export function openDownloadStreamByName(filename) {
   return getBucket().openDownloadStreamByName(filename);
 }
 
+/**
+ * Remove older revisions of a filename, keeping the revision just written.
+ * Used when a file is rewritten in place: saving first and deleting after means a failed
+ * write can never leave the product with no file at all.
+ */
+export async function deleteOlderRevisions(filename, keepId) {
+  const cursor = getBucket().find({ filename });
+  for await (const file of cursor) {
+    if (keepId && String(file._id) === String(keepId)) continue;
+    await getBucket().delete(file._id).catch(() => {});
+  }
+}
+
 /** Remove every revision stored under this filename (used when a model is replaced). */
 export async function deleteByName(filename) {
   const cursor = getBucket().find({ filename });

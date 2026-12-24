@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { connectDb } from './config/db.js';
+import { repairStoredModels } from './services/modelRepair.service.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/marketplace';
@@ -21,6 +22,11 @@ async function start() {
 
   createApp().listen(PORT, () => {
     console.log(`API listening on http://localhost:${PORT}`);
+    // Models stored before the texture bake worked are fixed in the background, after
+    // the server is already serving, so a slow repair never delays startup.
+    repairStoredModels().catch((err) => {
+      console.error('[model-repair] skipped:', err.message);
+    });
   });
 }
 

@@ -23,7 +23,11 @@ import path from 'node:path';
 import { Client, handle_file } from '@gradio/client';
 import Product from '../models/Product.js';
 import { saveBuffer, findFileByName, openDownloadStreamByName, deleteByName } from '../storage/gridfs.js';
-import { bakeVertexColorsToTexture, hasTextureImage } from './glbTexture.service.js';
+import {
+  bakeVertexColorsToTexture,
+  ensureDisplayableMaterial,
+  hasTextureImage,
+} from './glbTexture.service.js';
 
 const SPACE_ID = process.env.HF_SPACE_ID || 'TencentARC/InstantMesh';
 const TIMEOUT_MS = Number(process.env.MODEL_GENERATION_TIMEOUT_MS || 300000);
@@ -132,14 +136,22 @@ export async function generateModelFromImage({ imageUrl, productId }) {
  try {
  storedGlb = bakeVertexColorsToTexture(rawGlb, {
  textureSize: Number(process.env.GLB_TEXTURE_SIZE || 1024),
+ // InstantMesh returns 100k-120k triangles. Baking needs one vertex per triangle
+ // corner, so an undecimated mesh turns a 2 MB GLB into a 13 MB one; the decimation
+ // keeps the shape and lands around 5 MB.
+ targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 30000),
  });
  console.log(
  `[model-generation] product ${productId}: baked vertex colours into a ${Math.round(storedGlb.length / 1024)}KB textured GLB`
  );
  } catch (err) {
- console.warn(
- `[model-generation] product ${productId}: could not bake vertex colours (${err.message}); storing the untextured GLB`
+ // Never store a bare POSITION+COLOR_0 mesh. With no material the viewer applies
+ // glTF's defaults - metallicFactor 1, roughnessFactor 1 - and a black product
+ // renders as flat black metal. Keep the colours, add a matte material.
+ console.error(
+ `[model-generation] product ${productId}: could not bake vertex colours (${err.message}); storing it with a matte material`
  );
+ storedGlb = ensureDisplayableMaterial(rawGlb);
  }
  }
 

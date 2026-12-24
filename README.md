@@ -256,6 +256,41 @@ create product
 - A failed product can be fixed two ways from the dashboard: attach a `.glb`, or press
   **Retry** to run generation again.
 
+### Why the models looked flat and dark (fixed 24 Dec 2026)
+
+The image-to-3D provider returns a mesh with **no material**: positions and per-vertex
+colours (`COLOR_0`) only. A glTF primitive with no material gets the spec defaults,
+`metallicFactor 1` and `roughnessFactor 1`, so the viewer renders a fully metallic, fully
+rough surface lit only by the environment - a black desk comes out flat black with no
+surface detail, a white one comes out grey and washed out. AR viewers additionally ignore
+`COLOR_0` completely, which is why the colours had to be baked into a texture at all.
+
+Three things were wrong and are fixed in `glbTexture.service.js` and
+`modelGeneration.service.js`:
+
+- **The bake failed on real meshes and nobody noticed.** The atlas sizing threw
+  `Too many triangles (...) for a 1024px atlas` for any mesh over roughly 65k triangles
+  (InstantMesh returns 99k-122k), the error was logged as a warning, and the raw
+  materialless GLB was stored. The atlas now grows itself (up to 4096) instead of throwing.
+- **A failed bake no longer ships a broken file.** `ensureDisplayableMaterial()` keeps the
+  vertex colours but writes a matte, non-metallic material and smooth normals, so the
+  browser preview is still correct in the worst case.
+- **Baked files were 6x too big.** Baking needs one vertex per triangle corner, so a
+  122k-triangle mesh turned a 2.4 MB GLB into 15 MB. `decimateMesh()` snaps vertices to a
+  grid before baking (`GLB_TARGET_TRIANGLES`, default 30000), which keeps the shape and
+  lands at 5-6 MB.
+
+`modelRepair.service.js` fixes models that were already stored: on boot it finds products
+whose GLB has no texture image, re-bakes it from the vertex colours it still carries, and
+records `modelBakedAt` so it only ever does it once. No new Hugging Face quota is needed,
+because the colours were in the stored file all along. `MODEL_REPAIR_ON_BOOT=false` skips
+it, `MODEL_REPAIR_LIMIT` caps how many it handles per boot (default 10).
+
+What no rendering fix can recover is the reconstruction itself: InstantMesh washes out
+low-contrast subjects (a white desk on a pale background comes back pale and blobby) and
+its per-vertex colours carry noise. Shooting products against a strongly contrasting
+background and checking the GLB before the defense is the practical answer.
+
 ### Automatic generation through TRELLIS.2
 
 `generateModelFromImage()` in `server/src/services/modelGeneration.service.js` calls the
