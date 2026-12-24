@@ -23,6 +23,10 @@ const productSchema = new mongoose.Schema(
     // checked, which is how the boot repair finds models made before the bake worked.
     modelBakedAt: { type: Date, default: null },
 
+    // When the stored GLB was last passed through Draco. Unset means it is still served
+    // uncompressed, which is how the boot migration finds files written before Draco.
+    modelCompressedAt: { type: Date, default: null },
+
     seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   },
   { timestamps: true }

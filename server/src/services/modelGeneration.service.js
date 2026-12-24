@@ -1,15 +1,22 @@
 /**
  * Image-to-3D generation.
  *
- * Provider: the public Hugging Face Space `TencentARC/InstantMesh` (Gradio 5, ZeroGPU).
- * Three calls: /preprocess cuts the object out of its background, /generate_mvs makes
- * six sparse views, /make3d reconstructs a textured mesh and returns it as .glb.
+ * Two providers, chosen with MODEL_PROVIDER:
  *
- * Why not microsoft/TRELLIS.2: that Space asks ZeroGPU for a 240s GPU task, which
- * becomes a 360s request and is rejected for free Hugging Face accounts ("The
- * requested GPU duration (360s) is larger than the maximum allowed ... Subscribe to
- * Hugging Face PRO"). Only a PRO account can call it. Every GPU call here is 60s, so
- * a free account can run the whole pipeline inside its daily GPU allowance.
+ *  - `instantmesh` (default): the public Hugging Face Space `TencentARC/InstantMesh`.
+ *    Three calls - /preprocess cuts the object out of its background, /generate_mvs
+ *    makes six sparse views, /make3d reconstructs the mesh. It exports vertex colours
+ *    only, so the result goes through the texture bake below.
+ *  - `hunyuan3d`: the public Hugging Face Space `tencent/Hunyuan3D-2`. One call does the
+ *    whole job and returns a textured GLB. It also accepts up to four views of the same
+ *    object (front, back, left, right), which is the only way either provider can see
+ *    around a shape that one photo cannot describe.
+ *
+ * Why not microsoft/TRELLIS.2: that Space asks ZeroGPU for a 240s task, which becomes a
+ * 360s request and is rejected for free Hugging Face accounts ("The requested GPU
+ * duration (360s) is larger than the maximum allowed ... Subscribe to PRO"). Only a PRO
+ * account can call it. Every GPU call used here is 90s or less, so a free account can
+ * run the whole pipeline inside its daily GPU allowance.
  *
  * A Hugging Face token is still required: ZeroGPU meters every caller by daily GPU
  * seconds (unauthenticated 2 min/day, free account 5 min/day, PRO 40 min/day), and
@@ -30,15 +37,31 @@ import {
 } from './glbTexture.service.js';
 import { compressGlb } from './glbCompress.service.js';
 
-const SPACE_ID = process.env.HF_SPACE_ID || 'TencentARC/InstantMesh';
+const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
+const SPACE_IDS = {
+ instantmesh: process.env.HF_SPACE_ID || 'TencentARC/InstantMesh',
+ hunyuan3d: process.env.HF_SPACE_HUNYUAN || 'tencent/Hunyuan3D-2',
+};
 const TIMEOUT_MS = Number(process.env.MODEL_GENERATION_TIMEOUT_MS || 300000);
 const MAX_ERROR_LENGTH = 300;
 
-// Defaults from the Space's own UI.
-const DEFAULTS = {
+// Defaults from the InstantMesh Space's own UI.
+const INSTANTMESH_DEFAULTS = {
  removeBackground: true,
  sampleSteps: 75,
  sampleSeed: 42,
+};
+
+// Defaults from the Hunyuan3D-2 Space's own UI. octree_resolution 256 / steps 30 keep
+// the run inside the Space's 90s GPU task, which is what a free ZeroGPU quota affords.
+const HUNYUAN_DEFAULTS = {
+ caption: null,
+ steps: 30,
+ guidanceScale: 5,
+ seed: 1234,
+ octreeResolution: 256,
+ removeBackground: true,
+ numChunks: 8000,
 };
 
 function withTimeout(promise, label) {
@@ -83,37 +106,17 @@ async function stageFile(output, destination) {
  throw new Error('The Space returned an unreadable file reference');
 }
 
-/**
- * Turn a product photo into a GLB.
- *
- * @param {{ imageUrl: string, productId: string }} input
- * imageUrl is the root-relative path stored on the product, e.g. /uploads/1712-1.png
- * @returns {Promise<{ modelUrl: string, modelUrlIos: string | null }>}
- */
-export async function generateModelFromImage({ imageUrl, productId }) {
- if (!process.env.HF_TOKEN) {
- throw new Error(
- 'HF_TOKEN is not set, so the 3D Space cannot be called (ZeroGPU needs an ' +
- 'authenticated token). Add HF_TOKEN to the environment, or upload a .glb from the dashboard.'
- );
- }
-
- const imageFilename = path.basename(imageUrl);
- const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-'));
- const imagePath = await storedFileToTemp(imageFilename, path.join(tempDir, imageFilename));
-
- const app = await withTimeout(Client.connect(SPACE_ID, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
-
+async function generateWithInstantMesh(app, imagePath, tempDir) {
  // 1. Cut the object out of its background (CPU step).
  const pre = await withTimeout(
- app.predict('/preprocess', [handle_file(imagePath), DEFAULTS.removeBackground]),
+ app.predict('/preprocess', [handle_file(imagePath), INSTANTMESH_DEFAULTS.removeBackground]),
  'Background removal'
  );
  const cutoutPath = await stageFile(pre?.data?.[0], path.join(tempDir, 'cutout.png'));
 
  // 2. Six sparse views of the object.
  const mvs = await withTimeout(
- app.predict('/generate_mvs', [handle_file(cutoutPath), DEFAULTS.sampleSteps, DEFAULTS.sampleSeed]),
+ app.predict('/generate_mvs', [handle_file(cutoutPath), INSTANTMESH_DEFAULTS.sampleSteps, INSTANTMESH_DEFAULTS.sampleSeed]),
  'Multi-view generation'
  );
  const viewsPath = await stageFile(mvs?.data?.[0], path.join(tempDir, 'views.png'));
@@ -123,24 +126,83 @@ export async function generateModelFromImage({ imageUrl, productId }) {
  const outputs = mesh?.data || [];
  const glb = outputs[1] || outputs[0];
  if (!glb?.url && !glb?.path) throw new Error('The Space returned no GLB file');
+ return downloadBuffer(glb.url);
+}
 
- // The Space exports vertex colours only, which phone AR viewers ignore (they show a
- // white model). Bake those colours into an embedded texture so AR shows real colour.
- // The bake re-emits the mesh with per-triangle vertices (so each triangle can own its
- // UVs) and encodes the linear COLOR_0 values into an sRGB PNG, so the result matches
- // what the vertex-coloured mesh looked like in the browser.
- const rawGlb = await downloadBuffer(glb.url);
+async function generateWithHunyuan(app, imagePath, extraViews) {
+ // One call: background removal, shape and texture. Returns [untextured, textured,
+ // viewer html, stats, seed]; the textured GLB is the second file.
+ const prediction = await withTimeout(
+ app.predict('/generation_all', [
+ HUNYUAN_DEFAULTS.caption,
+ handle_file(imagePath),
+ extraViews?.front ? handle_file(extraViews.front) : null,
+ extraViews?.back ? handle_file(extraViews.back) : null,
+ extraViews?.left ? handle_file(extraViews.left) : null,
+ extraViews?.right ? handle_file(extraViews.right) : null,
+ HUNYUAN_DEFAULTS.steps,
+ HUNYUAN_DEFAULTS.guidanceScale,
+ HUNYUAN_DEFAULTS.seed,
+ HUNYUAN_DEFAULTS.octreeResolution,
+ HUNYUAN_DEFAULTS.removeBackground,
+ HUNYUAN_DEFAULTS.numChunks,
+ false, // randomize_seed
+ ]),
+ 'GLB generation'
+ );
+ const outputs = prediction?.data || [];
+ const candidates = outputs.filter((item) => item && typeof item === 'object' && item.url);
+ const file = candidates[1] || candidates[0];
+ if (!file?.url) throw new Error('The Space returned no GLB file');
+ return downloadBuffer(file.url);
+}
+
+/**
+ * Turn a product photo into a GLB.
+ *
+ * @param {{ imageUrl: string, productId: string, views?: object }} input
+ * imageUrl is the root-relative path stored on the product, e.g. /uploads/1712-1.png
+ * views (Hunyuan only) are extra root-relative image paths: front/back/left/right.
+ * @returns {Promise<{ modelUrl: string, modelUrlIos: string | null }>}
+ */
+export async function generateModelFromImage({ imageUrl, productId, views = null }) {
+ if (!process.env.HF_TOKEN) {
+ throw new Error(
+ 'HF_TOKEN is not set, so the 3D Space cannot be called (ZeroGPU needs an ' +
+ 'authenticated token). Add HF_TOKEN to the environment, or upload a .glb from the dashboard.'
+ );
+ }
+
+ const spaceId = SPACE_IDS[PROVIDER];
+ if (!spaceId) throw new Error(`Unknown MODEL_PROVIDER "${PROVIDER}"`);
+
+ const imageFilename = path.basename(imageUrl);
+ const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-'));
+ const imagePath = await storedFileToTemp(imageFilename, path.join(tempDir, imageFilename));
+
+ const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
+
+ const rawGlb =
+ PROVIDER === 'hunyuan3d'
+ ? await generateWithHunyuan(app, imagePath, views)
+ : await generateWithInstantMesh(app, imagePath, tempDir);
+
+ // The InstantMesh export carries vertex colours only, which phone AR viewers ignore
+ // (they show a white model). Bake those colours into an embedded texture so AR shows
+ // real colour. Hunyuan already returns a textured GLB and skips this.
  let storedGlb = rawGlb;
  if (hasTextureImage(rawGlb)) {
- console.log(`[model-generation] product ${productId}: provider returned a textured GLB, keeping it`);
+ console.log(`[model-generation] product ${productId}: provider ${PROVIDER} returned a textured GLB, keeping it`);
  } else {
  try {
  storedGlb = bakeVertexColorsToTexture(rawGlb, {
+ // 2048 keeps a 6x6 texel cell per triangle at the provider's own ~100k triangles,
+ // which is what keeps drawer lines and panel edges from smearing. The atlas is a
+ // flat-colour image, so the PNG stays small; Draco then takes the geometry down.
  textureSize: Number(process.env.GLB_TEXTURE_SIZE || 2048),
-      // 0 = keep every triangle the provider produced. Decimating to 30k threw away
-      // exactly the drawer lines and panel edges the product page needs. Draco takes
-      // the resulting file back down to a few MB.
-      targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 0),
+ // 0 = keep every triangle the provider gave us. Decimating to 30k used to throw
+ // away exactly the detail the product page needs to look real.
+ targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 0),
  });
  console.log(
  `[model-generation] product ${productId}: baked vertex colours into a ${Math.round(storedGlb.length / 1024)}KB textured GLB`

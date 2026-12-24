@@ -8,8 +8,10 @@
  * metal. The stored GLBs still carry their vertex colours, so they can be fixed in place
  * - no new generation and no Hugging Face quota needed.
  *
- * Runs once after the server starts, a few products per boot, and records modelBakedAt so
- * a repaired product is never touched again. Set MODEL_REPAIR_ON_BOOT=false to skip it.
+ * It also covers compression: a stored GLB that is textured but not Draco-compressed is
+ * compressed in place, which is how models written before Draco existed shrink without a
+ * new generation. modelBakedAt and modelCompressedAt record what has been done, so a
+ * product is never touched twice. Set MODEL_REPAIR_ON_BOOT=false to skip it.
  */
 import Product from '../models/Product.js';
 import {
@@ -22,6 +24,7 @@ import {
   bakeVertexColorsToTexture,
   ensureDisplayableMaterial,
   hasTextureImage,
+  isDracoCompressed,
 } from './glbTexture.service.js';
 import { compressGlb } from './glbCompress.service.js';
 
@@ -41,40 +44,52 @@ async function repairOne(product) {
   }
 
   const original = await readStored(filename);
-  if (hasTextureImage(original)) {
-    // Already textured - possibly by an older bake. Nothing to do, just remember it.
-    product.modelBakedAt = new Date();
+  const textured = hasTextureImage(original);
+
+  if (textured && isDracoCompressed(original)) {
+    // Nothing left to do for this file.
+    product.modelBakedAt = product.modelBakedAt || new Date();
+    product.modelCompressedAt = new Date();
     await product.save();
-    return 'already-textured';
+    return 'already-done';
   }
 
-  let repaired;
-  try {
-    repaired = bakeVertexColorsToTexture(original, {
-      textureSize: Number(process.env.GLB_TEXTURE_SIZE || 2048),
-      targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 0),
-    });
-  } catch (err) {
-    console.error(`[model-repair] ${product.id}: bake failed (${err.message}); using a matte material`);
-    repaired = ensureDisplayableMaterial(original);
+  let next = original;
+  if (!textured) {
+    try {
+      next = bakeVertexColorsToTexture(original, {
+        textureSize: Number(process.env.GLB_TEXTURE_SIZE || 2048),
+        targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 0),
+      });
+    } catch (err) {
+      console.error(`[model-repair] ${product.id}: bake failed (${err.message}); using a matte material`);
+      next = ensureDisplayableMaterial(original);
+    }
+    product.modelBakedAt = new Date();
   }
-  repaired = await compressGlb(repaired, { label: `repair ${product.id}` });
+
+  // Draco on top: the geometry shrinks several times over and the page and phone AR
+  // both still open it (Scene Viewer understands Draco; it does not understand meshopt).
+  next = await compressGlb(next, { label: `repair ${product.id}` });
+  product.modelCompressedAt = new Date();
 
   // Write the repaired file first and drop the old revisions after, so a failed write
   // can never leave the product with no model.
-  const saved = await saveBuffer(repaired, { filename, contentType: 'model/gltf-binary' });
+  const saved = await saveBuffer(next, { filename, contentType: 'model/gltf-binary' });
   await deleteOlderRevisions(filename, saved.id);
-  product.modelBakedAt = new Date();
   await product.save();
   console.log(
-    `[model-repair] ${product.id} "${product.name}": ${Math.round(original.length / 1024)}KB -> ${Math.round(repaired.length / 1024)}KB`
+    `[model-repair] ${product.id} "${product.name}": ${Math.round(original.length / 1024)}KB -> ${Math.round(next.length / 1024)}KB`
   );
   return 'repaired';
 }
 
 export async function repairStoredModels() {
   if (process.env.MODEL_REPAIR_ON_BOOT === 'false') return;
-  const products = await Product.find({ modelUrl: /^\/uploads\//, modelBakedAt: null }).limit(LIMIT);
+  const products = await Product.find({
+    modelUrl: /^\/uploads\//,
+    $or: [{ modelBakedAt: null }, { modelCompressedAt: null }],
+  }).limit(LIMIT);
   if (products.length === 0) return;
   console.log(`[model-repair] checking ${products.length} stored model(s)`);
   for (const product of products) {

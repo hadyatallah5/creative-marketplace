@@ -291,26 +291,42 @@ low-contrast subjects (a white desk on a pale background comes back pale and blo
 its per-vertex colours carry noise. Shooting products against a strongly contrasting
 background and checking the GLB before the defense is the practical answer.
 
-### Automatic generation through TRELLIS.2
+### Automatic generation (providers, detail, compression)
 
-`generateModelFromImage()` in `server/src/services/modelGeneration.service.js` calls the
-public Hugging Face Space `microsoft/TRELLIS.2` (MIT licence, Gradio 6, ZeroGPU) with
-`@gradio/client`:
+`generateModelFromImage()` in `server/src/services/modelGeneration.service.js` calls one
+of two public Hugging Face Spaces, chosen with `MODEL_PROVIDER`:
 
-1. `/preprocess_image` cuts the object out of its background (not GPU-metered; skipped if
-   it fails).
-2. `/generate_glb` generates the mesh on ZeroGPU and returns a `.glb` (the Space reserves
-   up to 240 s per call, `@spaces.GPU(duration=240)`).
-3. The file is saved into GridFS as `<productId>.glb` and `modelUrl` is set to
-   `/uploads/<productId>.glb`, `modelStatus` to `ready`.
+- `instantmesh` (default) - `TencentARC/InstantMesh`. `/preprocess` cuts the object out of
+  its background, `/generate_mvs` makes six sparse views, `/make3d` reconstructs the mesh.
+  It exports vertex colours only, so the result is baked into a texture (below).
+- `hunyuan3d` - `tencent/Hunyuan3D-2`. One call does background removal, shape and
+  texture, and returns a textured GLB. It also accepts up to four views of the same object
+  (front/back/left/right), which is the only way either provider can see around a shape
+  that a single photo cannot describe.
 
-Set `HF_TOKEN` in `server/.env`. ZeroGPU limits, per Hugging Face's own docs
-(https://huggingface.co/docs/hub/spaces-zerogpu): **unauthenticated 2 min/day, free
-account 5 min/day, PRO 40 min/day**, resetting 24 h after first use. In practice a free
-token covers roughly **one or two product models per day** at 1024 resolution - plenty for
-a demo, not enough to bulk-import a catalogue. When the quota runs out the Space returns
-"You have exceeded your ZeroGPU runs limit"; the product lands on `failed` with that
-message saved in `modelError`, and the seller can attach a `.glb` instead.
+`microsoft/TRELLIS.2` cannot be used on a free token: it reserves 240 s per task, which
+becomes a 360 s GPU request and is refused for free accounts. Both providers above stay at
+90 s per GPU call, which fits the free allowance.
+
+After generation, every model goes through two steps in this order:
+
+1. **Texture bake** (`glbTexture.service.js`) when the provider returned vertex colours
+   only. Atlas defaults to 2048 px and no decimation (`GLB_TEXTURE_SIZE`,
+   `GLB_TARGET_TRIANGLES=0` keeps the provider's own triangle count): the atlas cell is
+   what carries drawer lines and panel edges, and decimating to 30k used to erase them.
+2. **Draco compression** (`glbCompress.service.js`, `KHR_draco_mesh_compression`). Draco
+   rather than meshopt because Android's Scene Viewer understands Draco and not meshopt,
+   so the same file still opens in phone AR. Any failure falls back to the uncompressed
+   buffer; `GLB_COMPRESSION=none` disables it.
+
+Measured on a 115k-triangle mesh with vertex colours: 1024 atlas + 30k triangles = 5.8 MB
+baked, 0.94 MB after Draco; 2048 atlas + the full 115k triangles = 13.9 MB baked, 2.4 MB
+after Draco. The detailed model ends up smaller than the old one.
+
+The boot repair (`modelRepair.service.js`) applies both steps to models stored before they
+existed: it bakes any file without a texture and Draco-compresses any file that is not
+compressed yet, without spending Hugging Face quota. `modelBakedAt` and
+`modelCompressedAt` record what has been done.
 
 The Space returns GLB only, which is all the viewer needs - iOS Quick Look converts it on
 the fly.

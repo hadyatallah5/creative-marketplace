@@ -496,6 +496,18 @@ function decimateMesh(mesh, targetTriangles) {
 }
 
 /**
+ * True when the GLB already carries Draco-compressed geometry.
+ */
+export function isDracoCompressed(glbBuffer) {
+  try {
+    const { json } = parseGlb(glbBuffer);
+    return (json.extensionsUsed || []).includes('KHR_draco_mesh_compression');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Bake COLOR_0 vertex colours into an embedded PNG texture.
  *
  * Returns a new GLB buffer. Throws when the mesh has no vertex colours (there is
