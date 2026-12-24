@@ -28,6 +28,7 @@ import {
   ensureDisplayableMaterial,
   hasTextureImage,
 } from './glbTexture.service.js';
+import { compressGlb } from './glbCompress.service.js';
 
 const SPACE_ID = process.env.HF_SPACE_ID || 'TencentARC/InstantMesh';
 const TIMEOUT_MS = Number(process.env.MODEL_GENERATION_TIMEOUT_MS || 300000);
@@ -135,11 +136,11 @@ export async function generateModelFromImage({ imageUrl, productId }) {
  } else {
  try {
  storedGlb = bakeVertexColorsToTexture(rawGlb, {
- textureSize: Number(process.env.GLB_TEXTURE_SIZE || 1024),
- // InstantMesh returns 100k-120k triangles. Baking needs one vertex per triangle
- // corner, so an undecimated mesh turns a 2 MB GLB into a 13 MB one; the decimation
- // keeps the shape and lands around 5 MB.
- targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 30000),
+ textureSize: Number(process.env.GLB_TEXTURE_SIZE || 2048),
+      // 0 = keep every triangle the provider produced. Decimating to 30k threw away
+      // exactly the drawer lines and panel edges the product page needs. Draco takes
+      // the resulting file back down to a few MB.
+      targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 0),
  });
  console.log(
  `[model-generation] product ${productId}: baked vertex colours into a ${Math.round(storedGlb.length / 1024)}KB textured GLB`
@@ -154,6 +155,10 @@ export async function generateModelFromImage({ imageUrl, productId }) {
  storedGlb = ensureDisplayableMaterial(rawGlb);
  }
  }
+
+ // Draco keeps a high-detail mesh small enough to open on a phone. The texture is
+ // untouched and the call falls back to the uncompressed buffer on any failure.
+ storedGlb = await compressGlb(storedGlb, { label: `product ${productId}` });
 
  // Store it in GridFS under a stable name, replacing any earlier revision.
  const modelFilename = `${productId}.glb`;

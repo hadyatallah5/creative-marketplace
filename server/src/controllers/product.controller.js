@@ -1,6 +1,7 @@
 import Product from '../models/Product.js';
 import { enqueueModelGeneration } from '../services/modelGeneration.service.js';
 import { saveBuffer, uniqueFilename, deleteByName } from '../storage/gridfs.js';
+import { compressGlb } from '../services/glbCompress.service.js';
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
 // client reaches it through the Vite proxy or by LAN IP.
@@ -24,7 +25,13 @@ function toPublicJSON(product) {
 async function storeUpload(file) {
   if (!file) return null;
   const filename = uniqueFilename(file.originalname);
-  await saveBuffer(file.buffer, { filename, contentType: file.mimetype });
+  // A hand-made or downloaded GLB can easily be 20 MB. Draco makes the same file open
+  // in a couple of seconds on a phone; a file that cannot be compressed is stored as-is.
+  let buffer = file.buffer;
+  if (/\.glb$/i.test(file.originalname || '')) {
+    buffer = await compressGlb(buffer, { label: `upload ${filename}` });
+  }
+  await saveBuffer(buffer, { filename, contentType: file.mimetype });
   return `/uploads/${filename}`;
 }
 

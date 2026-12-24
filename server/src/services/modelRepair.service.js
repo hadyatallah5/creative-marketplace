@@ -23,6 +23,7 @@ import {
   ensureDisplayableMaterial,
   hasTextureImage,
 } from './glbTexture.service.js';
+import { compressGlb } from './glbCompress.service.js';
 
 const LIMIT = Number(process.env.MODEL_REPAIR_LIMIT || 10);
 
@@ -50,13 +51,14 @@ async function repairOne(product) {
   let repaired;
   try {
     repaired = bakeVertexColorsToTexture(original, {
-      textureSize: Number(process.env.GLB_TEXTURE_SIZE || 1024),
-      targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 30000),
+      textureSize: Number(process.env.GLB_TEXTURE_SIZE || 2048),
+      targetTriangles: Number(process.env.GLB_TARGET_TRIANGLES || 0),
     });
   } catch (err) {
     console.error(`[model-repair] ${product.id}: bake failed (${err.message}); using a matte material`);
     repaired = ensureDisplayableMaterial(original);
   }
+  repaired = await compressGlb(repaired, { label: `repair ${product.id}` });
 
   // Write the repaired file first and drop the old revisions after, so a failed write
   // can never leave the product with no model.
