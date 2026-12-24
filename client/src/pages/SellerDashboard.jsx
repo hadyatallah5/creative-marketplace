@@ -11,12 +11,68 @@ const STATUS_TEXT = {
   failed: '3D failed',
 };
 
+
+const VIEW_SIDES = ['front', 'left', 'right', 'back'];
+const VIEW_LABELS = { front: 'Front', left: 'Left', right: 'Right', back: 'Back' };
+
+// One pick, up to four photos. The picker keeps the order the files were chosen in and
+// maps it to front / left / right / back, and every row can be relabelled or dropped if
+// the order came out wrong. Nothing here is required: with no files the product is
+// generated from its main photo exactly as before.
+function ViewPicker({ slots, setSlots, savedCount = 0 }) {
+  function pick(event) {
+    const picked = Array.from(event.target.files || []).slice(0, 4);
+    setSlots(picked.map((file, index) => ({ file, side: VIEW_SIDES[index] })));
+    event.target.value = '';
+  }
+
+  function setSide(index, side) {
+    setSlots((current) => current.map((slot, i) => (i === index ? { ...slot, side } : slot)));
+  }
+
+  function drop(index) {
+    setSlots((current) => current.filter((_, i) => i !== index));
+  }
+
+  return (
+    <div className="field span-2">
+      <span>More angles (optional)</span>
+      <input type="file" accept="image/*" multiple onChange={pick} />
+      <p className="field-note">
+        Pick up to four photos of the same product in one go; they are assigned front, left,
+        right, back in the order you pick them. Change a label or drop a photo below if the
+        order is wrong. Leave it empty and the model is built from the main photo alone.
+        {savedCount > 0 ? ` This listing already has ${savedCount} angle${savedCount > 1 ? 's' : ''} saved.` : ''}
+      </p>
+      {slots.length > 0 && (
+        <ul className="view-list">
+          {slots.map((slot, index) => (
+            <li key={`${slot.file.name}-${index}`}>
+              <span className="view-name">{slot.file.name}</span>
+              <select value={slot.side} onChange={(e) => setSide(index, e.target.value)}>
+                {VIEW_SIDES.map((side) => (
+                  <option key={side} value={side}>
+                    {VIEW_LABELS[side]}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => drop(index)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function SellerDashboard() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [image, setImage] = useState(null);
   // Optional extra angles of the same product: { front, left, right, back } file objects.
   // Any subset works, and none at all is the normal single-photo listing.
-  const [viewFiles, setViewFiles] = useState({});
+  const [viewFiles, setViewFiles] = useState([]);
   const [model, setModel] = useState(null);
   const [products, setProducts] = useState([]);
   const [error, setError] = useState('');
@@ -25,6 +81,7 @@ export default function SellerDashboard() {
   // Product being edited in place: { id, name, description, price } or null.
   const [editing, setEditing] = useState(null);
   const [editImage, setEditImage] = useState(null);
+  const [editViews, setEditViews] = useState([]);
   const [editModel, setEditModel] = useState(null);
   const [editBusy, setEditBusy] = useState(false);
 
@@ -68,15 +125,15 @@ export default function SellerDashboard() {
     body.append('price', form.price);
     body.append('image', image);
     if (model) body.append('model', model);
-    for (const [side, file] of Object.entries(viewFiles)) {
-      if (file) body.append(`view${side[0].toUpperCase()}${side.slice(1)}`, file);
+    for (const slot of viewFiles) {
+      body.append(`view${slot.side[0].toUpperCase()}${slot.side.slice(1)}`, slot.file);
     }
 
     setBusy(true);
     try {
       await api('/products', { method: 'POST', body });
       setForm(EMPTY_FORM);
-      setViewFiles({});
+      setViewFiles([]);
       setImage(null);
       setModel(null);
       event.target.reset();
@@ -130,16 +187,19 @@ export default function SellerDashboard() {
       id: product.id,
       name: product.name,
       description: product.description,
+      views: product.views || {},
       price: String(product.price),
     });
     setEditImage(null);
     setEditModel(null);
+    setEditViews([]);
   }
 
   function cancelEdit() {
     setEditing(null);
     setEditImage(null);
     setEditModel(null);
+    setEditViews([]);
   }
 
   function updateEdit(field) {
@@ -157,6 +217,9 @@ export default function SellerDashboard() {
     body.append('price', editing.price);
     if (editImage) body.append('image', editImage);
     if (editModel) body.append('model', editModel);
+    for (const slot of editViews) {
+      body.append(`view${slot.side[0].toUpperCase()}${slot.side.slice(1)}`, slot.file);
+    }
 
     setEditBusy(true);
     try {
@@ -233,33 +296,7 @@ export default function SellerDashboard() {
             <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files[0] || null)} required />
           </label>
 
-          <div className="field span-2">
-            <span>More angles (optional)</span>
-            <div className="view-grid">
-              {[
-                ['front', 'Front'],
-                ['left', 'Left'],
-                ['right', 'Right'],
-                ['back', 'Back'],
-              ].map(([side, label]) => (
-                <label key={side} className="field">
-                  <span>{label}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) =>
-                      setViewFiles((current) => ({ ...current, [side]: e.target.files[0] || null }))
-                    }
-                  />
-                </label>
-              ))}
-            </div>
-            <p className="field-note">
-              Photos of the same product from other sides. They help the generator see the
-              parts one photo cannot show, like the space under a desk. Leave them empty and
-              the model is built from the main photo alone.
-            </p>
-          </div>
+          <ViewPicker slots={viewFiles} setSlots={setViewFiles} />
 
           <label className="field">
             <span>3D model (.glb, optional)</span>
@@ -389,6 +426,12 @@ export default function SellerDashboard() {
                         required
                       />
                     </label>
+
+                    <ViewPicker
+                      slots={editViews}
+                      setSlots={setEditViews}
+                      savedCount={Object.values(editing.views || {}).filter(Boolean).length}
+                    />
 
                     <label className="field">
                       <span>Replace image</span>

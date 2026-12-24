@@ -237,6 +237,22 @@ export async function updateProduct(req, res, next) {
       await removeStored(previous);
     }
 
+    // Extra angles can be added to a listing that already exists. Each side is replaced
+    // on its own, and the file it replaces is dropped only after the new one is stored.
+    for (const [field, side] of [
+      ['viewFront', 'front'],
+      ['viewLeft', 'left'],
+      ['viewRight', 'right'],
+      ['viewBack', 'back'],
+    ]) {
+      const file = files[field]?.[0];
+      if (!file) continue;
+      const previous = product.views?.[side];
+      product.views = { ...(product.views || {}), [side]: await storeUpload(file) };
+      product.markModified('views');
+      await removeStored(previous);
+    }
+
     await product.save();
     res.json({ product: toPublicJSON(product) });
   } catch (err) {
