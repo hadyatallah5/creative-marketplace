@@ -26,7 +26,14 @@ export function createApp() {
       const contentType = file.contentType || file.metadata?.contentType || 'application/octet-stream';
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', file.length);
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      // Models are replaced in place under a stable filename (regenerate, repair), so
+      // they must not be cached as immutable - a browser would keep showing the old
+      // model for a year. Images get a timestamped filename and are never overwritten.
+      const isModel = /\.(glb|gltf|usdz)$/i.test(req.params.filename);
+      res.setHeader(
+        'Cache-Control',
+        isModel ? 'public, max-age=0, must-revalidate' : 'public, max-age=31536000, immutable'
+      );
 
       const stream = openDownloadStreamByName(req.params.filename);
       stream.on('error', next);
