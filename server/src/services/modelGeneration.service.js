@@ -106,6 +106,19 @@ async function stageFile(output, destination) {
  throw new Error('The Space returned an unreadable file reference');
 }
 
+// Extra angles arrive as stored GridFS paths; the Space needs real files on disk.
+async function stageViews(views, tempDir) {
+ const staged = {};
+ if (!views) return staged;
+ for (const side of ['front', 'left', 'right', 'back']) {
+ const url = views[side];
+ if (!url) continue;
+ const name = `view-${side}${path.extname(url) || '.png'}`;
+ staged[side] = await storedFileToTemp(path.basename(url), path.join(tempDir, name));
+ }
+ return staged;
+}
+
 async function generateWithInstantMesh(app, imagePath, tempDir) {
  // 1. Cut the object out of its background (CPU step).
  const pre = await withTimeout(
@@ -182,10 +195,23 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
 
  const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
 
- const rawGlb =
- PROVIDER === 'hunyuan3d'
- ? await generateWithHunyuan(app, imagePath, views)
- : await generateWithInstantMesh(app, imagePath, tempDir);
+ let rawGlb;
+ if (PROVIDER === 'hunyuan3d') {
+ const extraViews = await stageViews(views, tempDir);
+ try {
+ rawGlb = await generateWithHunyuan(app, imagePath, extraViews);
+ } catch (err) {
+ // A multi-view run that fails must never cost the seller their listing: retry the
+ // same photo on its own, which is the path that always worked.
+ if (Object.keys(extraViews).length === 0) throw err;
+ console.warn(
+ `[model-generation] product ${productId}: multi-view generation failed (${err.message}); retrying with the main photo only`
+ );
+ rawGlb = await generateWithHunyuan(app, imagePath, null);
+ }
+ } else {
+ rawGlb = await generateWithInstantMesh(app, imagePath, tempDir);
+ }
 
  // The InstantMesh export carries vertex colours only, which phone AR viewers ignore
  // (they show a white model). Bake those colours into an embedded texture so AR shows
@@ -254,6 +280,7 @@ export function enqueueModelGeneration(productId) {
  const result = await generateModelFromImage({
  imageUrl: product.imageUrl,
  productId: String(product._id),
+ views: product.views,
  });
 
  await Product.findByIdAndUpdate(productId, {

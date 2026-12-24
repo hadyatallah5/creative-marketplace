@@ -9,6 +9,17 @@ const productSchema = new mongoose.Schema(
     price: { type: Number, required: true, min: 0 },
     imageUrl: { type: String, required: true },
 
+    // Optional extra photos of the same product, one per side. Hunyuan3D-2 accepts them
+    // as extra views, which is the only way a single photo's blind side (the knee-hole
+    // of a desk, the back of a chair) can be reconstructed instead of guessed. All empty
+    // means "generate from the main photo alone", exactly as before.
+    views: {
+      front: { type: String, default: null },
+      left: { type: String, default: null },
+      right: { type: String, default: null },
+      back: { type: String, default: null },
+    },
+
     // 3D assets for <model-viewer>. Android uses the GLB, iOS Quick Look needs a USDZ.
     // Both are written by the same two paths: the background generation job started at
     // product creation, or a manual upload from the seller dashboard.

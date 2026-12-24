@@ -14,6 +14,9 @@ const STATUS_TEXT = {
 export default function SellerDashboard() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [image, setImage] = useState(null);
+  // Optional extra angles of the same product: { front, left, right, back } file objects.
+  // Any subset works, and none at all is the normal single-photo listing.
+  const [viewFiles, setViewFiles] = useState({});
   const [model, setModel] = useState(null);
   const [products, setProducts] = useState([]);
   const [error, setError] = useState('');
@@ -65,11 +68,15 @@ export default function SellerDashboard() {
     body.append('price', form.price);
     body.append('image', image);
     if (model) body.append('model', model);
+    for (const [side, file] of Object.entries(viewFiles)) {
+      if (file) body.append(`view${side[0].toUpperCase()}${side.slice(1)}`, file);
+    }
 
     setBusy(true);
     try {
       await api('/products', { method: 'POST', body });
       setForm(EMPTY_FORM);
+      setViewFiles({});
       setImage(null);
       setModel(null);
       event.target.reset();
@@ -225,6 +232,34 @@ export default function SellerDashboard() {
             <span>Image</span>
             <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files[0] || null)} required />
           </label>
+
+          <div className="field span-2">
+            <span>More angles (optional)</span>
+            <div className="view-grid">
+              {[
+                ['front', 'Front'],
+                ['left', 'Left'],
+                ['right', 'Right'],
+                ['back', 'Back'],
+              ].map(([side, label]) => (
+                <label key={side} className="field">
+                  <span>{label}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) =>
+                      setViewFiles((current) => ({ ...current, [side]: e.target.files[0] || null }))
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="field-note">
+              Photos of the same product from other sides. They help the generator see the
+              parts one photo cannot show, like the space under a desk. Leave them empty and
+              the model is built from the main photo alone.
+            </p>
+          </div>
 
           <label className="field">
             <span>3D model (.glb, optional)</span>

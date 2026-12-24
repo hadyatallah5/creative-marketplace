@@ -1232,3 +1232,14 @@ input[type='file']::file-selector-button {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Optional extra angles on the product form: four compact file pickers in a row. */
+.view-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.5rem;
+}
+
+.view-grid .field {
+  margin: 0;
+}

@@ -6,6 +6,7 @@ import multer from 'multer';
 const storage = multer.memoryStorage();
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const VIEW_FIELDS = new Set(['viewFront', 'viewLeft', 'viewRight', 'viewBack']);
 const MODEL_EXTENSIONS = new Set(['.glb', '.gltf']);
 const IOS_MODEL_EXTENSIONS = new Set(['.usdz']);
 
@@ -17,7 +18,7 @@ const upload = multer({
   storage,
   limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    if (file.fieldname === 'image') {
+    if (file.fieldname === 'image' || VIEW_FIELDS.has(file.fieldname)) {
       if (!IMAGE_TYPES.has(file.mimetype)) {
         return cb(new Error('Product image must be JPEG, PNG, WebP or GIF'));
       }
@@ -42,6 +43,12 @@ const upload = multer({
 // image is required on create; model (GLB) and modelIos (USDZ) are optional.
 export const uploadProductAssets = upload.fields([
   { name: 'image', maxCount: 1 },
+  // Optional extra angles of the same product. A seller with one photo sends none of
+  // these and everything behaves exactly as before.
+  { name: 'viewFront', maxCount: 1 },
+  { name: 'viewLeft', maxCount: 1 },
+  { name: 'viewRight', maxCount: 1 },
+  { name: 'viewBack', maxCount: 1 },
   { name: 'model', maxCount: 1 },
   { name: 'modelIos', maxCount: 1 },
 ]);

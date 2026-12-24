@@ -12,6 +12,7 @@ function toPublicJSON(product) {
     description: product.description,
     price: product.price,
     imageUrl: product.imageUrl,
+    views: product.views || {},
     modelUrl: product.modelUrl,
     modelUrlIos: product.modelUrlIos,
     modelStatus: product.modelStatus,
@@ -95,11 +96,25 @@ export async function createProduct(req, res, next) {
       return res.status(400).json({ error: 'price must be a non-negative number' });
     }
 
+    // Optional extra angles: front / left / right / back. Any subset is fine, and none
+    // at all is the normal single-photo listing.
+    const views = {};
+    for (const [field, side] of [
+      ['viewFront', 'front'],
+      ['viewLeft', 'left'],
+      ['viewRight', 'right'],
+      ['viewBack', 'back'],
+    ]) {
+      const file = files[field]?.[0];
+      if (file) views[side] = await storeUpload(file);
+    }
+
     const product = await Product.create({
       name,
       description,
       price: numericPrice,
       imageUrl: await storeUpload(image),
+      views,
       modelUrl: await storeUpload(model),
       modelUrlIos: await storeUpload(modelIos),
       modelStatus: model ? 'ready' : 'pending',
