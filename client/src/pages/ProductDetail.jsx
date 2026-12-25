@@ -24,6 +24,10 @@ export default function ProductDetail() {
   // cannot do it, say so and point at Google's app instead of showing a button that fails.
   const viewerRef = useRef(null);
   const [arAvailable, setArAvailable] = useState(null);
+  // The launch itself: the page's own button is what a person taps, so it has to call
+  // activateAR() on the viewer. Toggling the preview and leaving the real button inside
+  // the viewer is how a capable phone ends up with a button that appears to do nothing.
+  const [arStatus, setArStatus] = useState(null);
 
   useEffect(() => {
     if (!showAr || !product?.modelUrl) return undefined;
@@ -31,6 +35,7 @@ export default function ProductDetail() {
     if (!viewer) return undefined;
     const check = () => setArAvailable(Boolean(viewer.canActivateAR));
     const onStatus = (event) => {
+      setArStatus(event.detail.status);
       if (event.detail.status === 'failed') setArAvailable(false);
     };
     viewer.addEventListener('load', check);
@@ -41,6 +46,7 @@ export default function ProductDetail() {
       viewer.removeEventListener('ar-status', onStatus);
     };
   }, [showAr, product?.id, product?.modelUrl]);
+
 
   useEffect(() => {
     api(`/products/${id}`, { auth: false })
@@ -100,18 +106,37 @@ export default function ProductDetail() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setShowAr((open) => !open)}
+              onClick={() => {
+                // The tap that reaches the camera has to be this one: activateAR() runs
+                // inside the gesture, on a viewer that is already loaded. A launch queued
+                // for later is a launch Android refuses.
+                if (!showAr) {
+                  setShowAr(true);
+                  return;
+                }
+                const viewer = viewerRef.current;
+                if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
+                  viewer.activateAR();
+                  return;
+                }
+                setArStatus('failed');
+              }}
               disabled={!ready}
               title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
             >
               {ready
-                ? showAr
-                  ? 'Hide 3D preview'
-                  : arAvailable === false
+                ? !showAr
+                  ? 'View 3D preview'
+                  : arAvailable === false || arStatus === 'failed'
                     ? 'View 3D preview'
                     : 'View in your room'
                 : arLabel}
             </button>
+            {showAr && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAr(false)}>
+                Hide preview
+              </button>
+            )}
           </div>
 
           {ready && showAr && (
@@ -140,7 +165,7 @@ export default function ProductDetail() {
                   </button>
                 </model-viewer>
               </div>
-              {arAvailable === false ? (
+              {arAvailable === false || arStatus === 'failed' ? (
                 <p className="ar-unavailable">
                   This phone cannot open AR yet. Android needs{' '}
                   <a
