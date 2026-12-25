@@ -143,13 +143,16 @@ async function generateWithInstantMesh(app, imagePath, tempDir) {
 }
 
 async function generateWithHunyuan(app, imagePath, extraViews) {
+ // The multi-view Space wants at least one view image; the main photo is the front view
+ // when the seller did not supply one, which keeps the single-photo path working there.
+ const front = extraViews?.front || imagePath;
  // One call: background removal, shape and texture. Returns [untextured, textured,
  // viewer html, stats, seed]; the textured GLB is the second file.
  const prediction = await withTimeout(
  app.predict('/generation_all', [
  HUNYUAN_DEFAULTS.caption,
  handle_file(imagePath),
- extraViews?.front ? handle_file(extraViews.front) : null,
+ handle_file(front),
  extraViews?.back ? handle_file(extraViews.back) : null,
  extraViews?.left ? handle_file(extraViews.left) : null,
  extraViews?.right ? handle_file(extraViews.right) : null,
