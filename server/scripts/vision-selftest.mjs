@@ -17,7 +17,13 @@ globalThis.fetch = async (url, opts) => {
   const body = JSON.parse(opts.body);
   const image = body.messages[0].content[1].image_url.url;
   const bytes = Math.round((image.length * 3) / 4 / 1024);
-  calls.push({ url, model: body.model, imageKB: bytes, promptChars: body.messages[0].content[0].text.length });
+  calls.push({
+    url,
+    model: body.model,
+    imageKB: bytes,
+    promptChars: body.messages[0].content[0].text.length,
+    at: Math.round(Date.now() / 1000),
+  });
 
   // The quota read is not a model call: answer it with what OpenRouter's key endpoint
   // returns, so the test also covers "the account has requests left".
@@ -47,11 +53,11 @@ console.log('provider that answered:', out.provider, '| model:', out.model);
 console.log('parts returned:', out.parts.parts.length);
 console.log('calls:', JSON.stringify(calls, null, 1));
 
-const shrunk = calls.length > 1 && calls[1].imageKB < calls[0].imageKB && calls[1].promptChars < calls[0].promptChars;
+const firedTogether = calls.length > 1 && calls[0].at === calls[1].at;
 const fellThrough = out.provider === 'groq';
-console.log('shrank after the token refusal:', shrunk);
-console.log('fell through to the second provider:', fellThrough);
-if (!shrunk || !fellThrough) {
+console.log('fired several models in one round:', firedTogether);
+console.log('the second provider answered:', fellThrough);
+if (!firedTogether || !fellThrough) {
   console.error('SELFTEST FAILED');
   process.exit(1);
 }

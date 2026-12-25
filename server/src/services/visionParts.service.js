@@ -37,6 +37,9 @@ const CALL_TIMEOUT_MS = Number(process.env.VISION_TIMEOUT_MS || 60000);
 // A build that cannot afford its retries is not worth starting: the free pool refuses in
 // bursts, so the first call often fails and the value is in the retries behind it.
 const MIN_REMAINING = Math.max(0, Number(process.env.VISION_MIN_REMAINING || 3));
+// How many models one round fires at, at the same moment. One answer wins and the rest are
+// cancelled, so a seller waits one call rather than five.
+const FANOUT = Math.max(1, Number(process.env.VISION_FANOUT || 5));
 const QUOTA_URL = 'https://openrouter.ai/api/v1/key';
 
 /**
@@ -196,13 +199,15 @@ async function buildPayload(imagePath, level) {
   return { dataUrl: `data:image/jpeg;base64,${resized.toString('base64')}`, prompt: spec.prompt, bytes: resized.length };
 }
 
-async function callProvider({ provider, model, dataUrl, prompt }) {
+async function callProvider({ provider, model, dataUrl, prompt, signal }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
+  // The caller can cancel this call when another model has already answered.
+  const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   try {
     const res = await fetch(provider.url, {
       method: 'POST',
-      signal: controller.signal,
+      signal: combined,
       headers: {
         Authorization: `Bearer ${provider.apiKey}`,
         'Content-Type': 'application/json',
@@ -248,6 +253,71 @@ async function callProvider({ provider, model, dataUrl, prompt }) {
 }
 
 /**
+ * Fire the same request at several free models at once and take the first reply that
+ * parses as a usable parts list, cancelling the rest.
+ *
+ * Sequentially, four refusals cost four round trips and four chances in a row, and the
+ * wall clock is the sum of them. In parallel the wall clock is one call, and the chance
+ * that every model refuses at the same moment is the product of their refusal rates.
+ */
+async function raceModels({ candidates, dataUrl, prompt }) {
+  const controller = new AbortController();
+  const failures = [];
+  let settled = false;
+
+  return new Promise((resolve) => {
+    let pending = candidates.length;
+    for (const candidate of candidates) {
+      callProvider({ ...candidate, dataUrl, prompt, signal: controller.signal })
+        .then((out) => {
+          if (settled) return;
+          if (out.ok) {
+            settled = true;
+            controller.abort();
+            resolve({ ok: true, ...out, failures });
+            return;
+          }
+          failures.push({ provider: candidate.provider.name, model: candidate.model, error: out.error, status: out.status });
+          pending -= 1;
+          if (pending === 0) {
+            settled = true;
+            resolve({ ok: false, failures });
+          }
+        })
+        .catch((err) => {
+          if (settled) return;
+          failures.push({ provider: candidate.provider.name, model: candidate.model, error: String(err.message || err) });
+          pending -= 1;
+          if (pending === 0) {
+            settled = true;
+            resolve({ ok: false, failures });
+          }
+        });
+    }
+  });
+}
+
+/** The models one round fires at: one per provider per slot, up to VISION_FANOUT. */
+function fanOutCandidates(providers, from, count) {
+  const list = [];
+  for (let i = 0; i < count; i += 1) {
+    const slot = from + i;
+    const provider = providers[slot % providers.length];
+    const model = provider.models[Math.floor(slot / providers.length) % provider.models.length];
+    list.push({ provider, model });
+  }
+  // Never fire the same model twice in one round: a second call to a model that just
+  // refused is a wasted request, not a second chance.
+  const seen = new Set();
+  return list.filter((c) => {
+    const key = `${c.provider.name}/${c.model}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
  * Describe the product photo as a placed-parts list.
  *
  * @returns {Promise<{parts: object, model: string, provider: string, attempts: Array<{provider: string, model: string, error: string}>}>}
@@ -277,18 +347,20 @@ export async function describeProduct({ imagePath, maxAttempts = MAX_ATTEMPTS })
   }
 
   while (attempt < budgetAttempts && Date.now() - started < BUDGET_MS) {
-    const provider = providers[attempt % providers.length];
-    const model = provider.models[Math.floor(attempt / providers.length) % provider.models.length];
-    attempt += 1;
+    // One round fires every model at once, so the wall clock of a round is one call.
+    const candidates = fanOutCandidates(providers, attempt, FANOUT);
+    attempt += candidates.length;
+    console.log(`[vision-parts] firing ${candidates.map((c) => c.model).join(', ')} at once`);
 
-    const out = await callProvider({ provider, model, dataUrl: payload.dataUrl, prompt: payload.prompt });
+    const out = await raceModels({ candidates, dataUrl: payload.dataUrl, prompt: payload.prompt });
     if (out.ok) {
+      console.log(`[vision-parts] ${out.model} answered first; the other ${candidates.length - 1} call(s) cancelled`);
       return { parts: out.doc, model: out.model, provider: out.provider, attempts: failures };
     }
 
-    failures.push({ provider: provider.name, model, error: out.error });
+    failures.push(...out.failures);
     if (quota !== null) {
-      quota -= 1;
+      quota -= out.failures.length;
       if (quota <= 0) {
         throw new QuotaExhaustedError(
           'The free model pool ran out during this build (no requests left today). Try again tomorrow.'
@@ -296,12 +368,12 @@ export async function describeProduct({ imagePath, maxAttempts = MAX_ATTEMPTS })
       }
     }
     console.warn(
-      `[vision-parts] attempt ${attempt}/${budgetAttempts} ${provider.name}/${model} failed after ` +
-        `${Math.round((Date.now() - started) / 1000)}s: ${out.error}`
+      `[vision-parts] round failed after ${Math.round((Date.now() - started) / 1000)}s: ` +
+        out.failures.map((f) => `${f.model}: ${f.error}`).join(' | ')
     );
 
     // A token refusal means the request was too big: shrink it before trying again.
-    if (isTokenLimit(out.status, out.error) && level < 2) {
+    if (out.failures.some((f) => isTokenLimit(f.status, f.error)) && level < 2) {
       level += 1;
       payload = await buildPayload(imagePath, level);
       console.warn(`[vision-parts] shrinking the request to level ${level} (${Math.round(payload.bytes / 1024)}KB image)`);

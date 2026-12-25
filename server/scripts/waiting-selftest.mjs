@@ -83,7 +83,7 @@ const imagePath = new URL('../public/demo/astronaut-poster.png', import.meta.url
     error = err;
   }
   check('a refused pool throws PoolRefusedError', error instanceof PoolRefusedError, String(error && error.name));
-  check('exactly one request was spent', calls === 1, `calls=${calls}`);
+  check('one round fires every distinct model once', calls === 3, `calls=${calls}`);
 }
 
 // 5. A model that answers with something unusable is a real failure, not a wait.
