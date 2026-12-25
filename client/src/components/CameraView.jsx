@@ -217,10 +217,13 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
           className="cam-ctl cam-ctl-word"
           aria-label="recentre"
           onClick={() => {
-            // Recentre means "back to how it opened": middle of the frame and its own size,
-            // so a big pinch cannot leave him stuck zoomed into a corner at the defense.
+            // Recentre means "back to how it opened": middle of the frame, its own size and
+            // its opening angle, so a free turn or a big pinch cannot leave him stuck upside
+            // down and zoomed into a corner at the defense.
             pos.current = { x: 0, y: 0 };
             radius.current = 105;
+            yaw.current = 35;
+            pitch.current = 78;
             applyPan();
             apply();
           }}
