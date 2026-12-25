@@ -37,7 +37,7 @@ function sceneViewerIntent(modelUrl, fallbackUrl) {
 
 // Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
 // came from, or two people argue about a page that no longer exists.
-const AR_BUILD = 'ar-6 intent (ar_only), then link in a new tab, then activateAR';
+const AR_BUILD = 'ar-7 arabic fallback on android';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -212,6 +212,7 @@ export default function ProductDetail() {
                           v.activateAR();
                         } else {
                           step('no AR path left on this device');
+                          setArStatus('failed');
                         }
                       }, 2500);
                     }, 2500);
@@ -290,18 +291,32 @@ export default function ProductDetail() {
                 </pre>
               )}
               {arAvailable === false || arStatus === 'failed' ? (
-                <p className="ar-unavailable">
-                  This phone cannot open AR yet. Android needs{' '}
-                  <a
-                    href="https://play.google.com/store/apps/details?id=com.google.ar.core"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Google Play Services for AR
-                  </a>{' '}
-                  installed and up to date, and then AR works in Chrome. The 3D preview above
-                  still works without it.
-                </p>
+                /android/i.test(navigator.userAgent) ? (
+                  <p className="ar-unavailable" dir="rtl" lang="ar">
+                    الـ AR مش متاح على الموبايل ده دلوقتي. نزّل أو حدّث{' '}
+                    <a
+                      href="https://play.google.com/store/apps/details?id=com.google.ar.core"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Google Play Services for AR
+                    </a>{' '}
+                    من جوجل بلاي، وبعدها جرّب تاني. المعاينة ثلاثية الأبعاد شغالة عادي من غيرها.
+                  </p>
+                ) : (
+                  <p className="ar-unavailable">
+                    This phone cannot open AR yet. Android needs{' '}
+                    <a
+                      href="https://play.google.com/store/apps/details?id=com.google.ar.core"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Google Play Services for AR
+                    </a>{' '}
+                    installed and up to date, and then AR works in Chrome. The 3D preview above
+                    still works without it.
+                  </p>
+                )
               ) : (
                 <p className="muted">
                   Opens AR on iPhone (Quick Look) and Android (WebXR or Scene Viewer).
