@@ -39,7 +39,7 @@ const CALL_TIMEOUT_MS = Number(process.env.VISION_TIMEOUT_MS || 60000);
 const MIN_REMAINING = Math.max(0, Number(process.env.VISION_MIN_REMAINING || 3));
 // How many models one round fires at, at the same moment. One answer wins and the rest are
 // cancelled, so a seller waits one call rather than five.
-const FANOUT = Math.max(1, Number(process.env.VISION_FANOUT || 5));
+const FANOUT = Math.max(1, Number(process.env.VISION_FANOUT || 6));
 const QUOTA_URL = 'https://openrouter.ai/api/v1/key';
 
 /**
@@ -315,22 +315,30 @@ async function raceModels({ candidates, dataUrl, prompt }) {
 
 /** The models one round fires at: one per provider per slot, up to VISION_FANOUT. */
 function fanOutCandidates(providers, from, count) {
-  const list = [];
-  for (let i = 0; i < count; i += 1) {
-    const slot = from + i;
-    const provider = providers[slot % providers.length];
-    const model = provider.models[Math.floor(slot / providers.length) % provider.models.length];
-    list.push({ provider, model });
+  // Every distinct model across every provider, interleaved by model index, so a provider
+  // with five models is not starved by one that has a single model.
+  const all = [];
+  const maxModels = Math.max(...providers.map((p) => p.models.length));
+  for (let i = 0; i < maxModels; i += 1) {
+    for (const provider of providers) {
+      if (provider.models[i]) all.push({ provider, model: provider.models[i] });
+    }
   }
-  // Never fire the same model twice in one round: a second call to a model that just
+  if (all.length === 0) return [];
+
+  // Rotate by the round's offset so a second round starts somewhere else, then take up to
+  // count, never firing the same model twice in a round: a second call to a model that just
   // refused is a wasted request, not a second chance.
   const seen = new Set();
-  return list.filter((c) => {
-    const key = `${c.provider.name}/${c.model}`;
-    if (seen.has(key)) return false;
+  const picked = [];
+  for (let i = 0; i < all.length && picked.length < count; i += 1) {
+    const candidate = all[(from + i) % all.length];
+    const key = `${candidate.provider.name}/${candidate.model}`;
+    if (seen.has(key)) continue;
     seen.add(key);
-    return true;
-  });
+    picked.push(candidate);
+  }
+  return picked;
 }
 
 /**
