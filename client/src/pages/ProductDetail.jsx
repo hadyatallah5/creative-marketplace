@@ -142,7 +142,7 @@ export default function ProductDetail() {
               </div>
               {arAvailable === false ? (
                 <p className="ar-unavailable">
-                  This phone cannot open AR yet. Android needs Google&apos;s{' '}
+                  This phone cannot open AR yet. Android needs{' '}
                   <a
                     href="https://play.google.com/store/apps/details?id=com.google.ar.core"
                     target="_blank"
