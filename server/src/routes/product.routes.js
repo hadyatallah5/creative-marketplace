@@ -11,12 +11,33 @@ import {
   updateProduct,
 } from '../controllers/product.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { ledgerState, refusalMessage } from '../services/gpuLedger.service.js';
 import { uploadProductAssets } from '../middleware/upload.js';
 
 const router = Router();
 
 router.get('/', listProducts);
 router.get('/mine', requireAuth, requireRole('seller'), listMyProducts);
+
+// What the seller is about to spend, in his own words, before he spends it. The dashboard
+// shows this next to the generate button so a real 3D generation is never a surprise.
+router.get('/generation/quota', requireAuth, requireRole('seller'), async (req, res, next) => {
+  try {
+    const state = await ledgerState();
+    res.json({
+      quota: {
+        used: state.used,
+        budget: state.budget,
+        remaining: state.remaining,
+        spent: state.spent,
+        resetsAt: state.resetsAt,
+        message: state.remaining > 0 ? null : refusalMessage(state),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 router.get('/:id', getProduct);
 
 router.post('/', requireAuth, requireRole('seller'), uploadProductAssets, createProduct);

@@ -1,0 +1,191 @@
+/**
+ * The daily GPU ledger.
+ *
+ * The free Hugging Face Space is not a service you can call as often as you like: a free
+ * account gets a couple of minutes of ZeroGPU a day, InstantMesh asks for sixty seconds of
+ * it per run, and when it is gone the Space answers "you have exceeded your free ZeroGPU
+ * quota" and nothing works until the day rolls over. A seller must never discover that in
+ * the middle of a demo, so the count lives here instead: two runs a day, written down with
+ * a timestamp and a result, and a refusal that is a plain sentence rather than a mystery.
+ *
+ * Two rules the rest of the code depends on:
+ * - A slot is taken BEFORE the run starts, so a crash cannot lose the count.
+ * - A run that fails keeps its slot. Nothing retries quietly and spends a second one.
+ */
+import mongoose from 'mongoose';
+
+const TZ = process.env.GENERATION_TIMEZONE || 'Africa/Cairo';
+export const DAILY_BUDGET = Number(process.env.GENERATION_DAILY_BUDGET || 2);
+
+const entrySchema = new mongoose.Schema(
+  {
+    key: String,
+    at: Date,
+    provider: String,
+    productId: String,
+    ok: { type: Boolean, default: null },
+    reason: { type: String, default: null },
+    ms: { type: Number, default: null },
+  },
+  { _id: false }
+);
+
+const daySchema = new mongoose.Schema({
+  day: { type: String, unique: true, index: true },
+  budget: { type: Number, default: DAILY_BUDGET },
+  used: { type: Number, default: 0 },
+  spent: { type: Boolean, default: false },
+  spentReason: { type: String, default: null },
+  resetsAt: { type: Date, default: null },
+  entries: { type: [entrySchema], default: [] },
+});
+
+const LedgerDay = mongoose.models.GpuLedgerDay || mongoose.model('GpuLedgerDay', daySchema);
+
+/** The seller's own calendar day, so "today" means today where he lives. */
+export function dayKey(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+function zoneOffsetMinutes(now) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ,
+    timeZoneName: 'longOffset',
+  }).formatToParts(now);
+  const raw = parts.find((p) => p.type === 'timeZoneName')?.value || 'GMT+00:00';
+  const m = raw.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+  if (!m) return 0;
+  const sign = m[1] === '-' ? -1 : 1;
+  return sign * (Number(m[2]) * 60 + Number(m[3] || 0));
+}
+
+/** The instant the allowance comes back: the next local midnight. */
+export function nextMidnight(now = new Date()) {
+  const [y, m, d] = dayKey(now).split('-').map(Number);
+  const utcMidnight = Date.UTC(y, m - 1, d + 1, 0, 0, 0);
+  return new Date(utcMidnight - zoneOffsetMinutes(now) * 60000);
+}
+
+/**
+ * Read the wait out of the Space's own refusal ("Try again in 11:13:53"). That is the only
+ * place the real reset time is stated, so when it is there we believe it over our guess.
+ */
+export function parseReset(message, now = new Date()) {
+  const m = String(message || '').match(/try again in\s+(\d+):(\d{2}):(\d{2})/i);
+  if (m) {
+    const seconds = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    if (seconds > 0) return new Date(now.getTime() + seconds * 1000);
+  }
+  return nextMidnight(now);
+}
+
+export function clockIn(instant) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(instant);
+}
+
+export function refusalMessage(state) {
+  const used = state.used ?? 0;
+  const budget = state.budget ?? DAILY_BUDGET;
+  const when = state.resetsAt ? clockIn(new Date(state.resetsAt)) : 'tomorrow';
+  return (
+    `Today's ${budget} real 3D generation${budget === 1 ? '' : 's'} are used (${used} started). ` +
+    `This product gets the fast version instead, and real generations come back after ${when}.`
+  );
+}
+
+export async function ledgerState(now = new Date()) {
+  const day = dayKey(now);
+  const doc = await LedgerDay.findOne({ day }).lean();
+  const budget = doc?.budget ?? DAILY_BUDGET;
+  const used = doc?.used ?? 0;
+  return {
+    day,
+    budget,
+    used,
+    remaining: Math.max(0, budget - used),
+    spent: Boolean(doc?.spent),
+    spentReason: doc?.spentReason ?? null,
+    resetsAt: doc?.resetsAt ?? nextMidnight(now),
+    entries: (doc?.entries ?? []).map((e) => ({
+      at: e.at,
+      provider: e.provider,
+      productId: e.productId,
+      ok: e.ok,
+      reason: e.reason,
+      ms: e.ms,
+    })),
+  };
+}
+
+/**
+ * Take one slot for a run. Returns { ok: true, entryKey, ... } or { ok: false, message }.
+ * Never throws for a spent day: the caller falls back to the fast path.
+ */
+export async function reserveRun({ provider, productId, now = new Date() }) {
+  const day = dayKey(now);
+  await LedgerDay.updateOne(
+    { day },
+    {
+      $setOnInsert: { day, budget: DAILY_BUDGET, used: 0, spent: false, resetsAt: nextMidnight(now) },
+    },
+    { upsert: true }
+  );
+
+  const entryKey = `${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`;
+  const doc = await LedgerDay.findOneAndUpdate(
+    { day, spent: false, $expr: { $lt: ['$used', '$budget'] } },
+    {
+      $inc: { used: 1 },
+      $push: { entries: { key: entryKey, at: now, provider, productId, ok: null, reason: 'started' } },
+    },
+    { new: true }
+  );
+
+  if (!doc) {
+    const state = await ledgerState(now);
+    return { ok: false, ...state, message: refusalMessage(state) };
+  }
+
+  return {
+    ok: true,
+    day,
+    entryKey,
+    budget: doc.budget,
+    used: doc.used,
+    remaining: Math.max(0, doc.budget - doc.used),
+    resetsAt: doc.resetsAt,
+  };
+}
+
+export async function settleRun({ day, entryKey, ok, reason = null, ms = null }) {
+  if (!day || !entryKey) return;
+  await LedgerDay.updateOne(
+    { day, 'entries.key': entryKey },
+    { $set: { 'entries.$.ok': ok, 'entries.$.reason': reason ? String(reason).slice(0, 300) : null, 'entries.$.ms': ms } }
+  );
+}
+
+/** The day is gone: the Space said so. Nothing else tries until the reset. */
+export async function markDaySpent({ reason, resetsAt = null, now = new Date() }) {
+  const day = dayKey(now);
+  const reset = resetsAt || parseReset(reason, now);
+  await LedgerDay.updateOne(
+    { day },
+    {
+      $set: { spent: true, spentReason: String(reason || 'quota exhausted').slice(0, 300), resetsAt: reset },
+      $setOnInsert: { day, budget: DAILY_BUDGET, used: 0 },
+    },
+    { upsert: true }
+  );
+  return { day, resetsAt: reset };
+}

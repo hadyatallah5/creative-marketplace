@@ -1362,3 +1362,11 @@ input[type='file']::file-selector-button {
   border-radius: 8px;
   resize: vertical;
 }
+
+/* The cost of a real 3D generation, said plainly beside the button that spends it. */
+.seller-quota {
+  flex-basis: 100%;
+  font-size: 0.78rem;
+  color: #6b7280;
+  line-height: 1.35;
+}

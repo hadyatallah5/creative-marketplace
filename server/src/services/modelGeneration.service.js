@@ -34,6 +34,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client, handle_file } from '@gradio/client';
+import { reserveRun, settleRun, markDaySpent, parseReset } from './gpuLedger.service.js';
 import Product from '../models/Product.js';
 import { findFileByName, openDownloadStreamByName, saveModelVersioned } from '../storage/gridfs.js';
 import {
@@ -237,13 +238,24 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  : `[photo-prep] left the photo alone: ${(prep.detail && prep.detail.reason) || 'nothing to do'}`
  );
 
- if (PROVIDER === 'parts') {
- // No Space is involved, so nothing is connected and nothing is polled.
- const built = await generateWithPartsVision({ imagePath: prep.path, productId, tempDir, maxAttempts });
- rawGlb = built.glb;
- partsDoc = built.parts;
- } else if (PROVIDER === 'hunyuan3d') {
- const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
+ // A real generation costs the account a slot from today's allowance, so the slot is
+ // taken before the Space is called. When there is none left, the seller still gets a
+ // model: the parts path builds one now, and nothing is spent.
+ let provider = PROVIDER;
+ let slot = null;
+ if (provider !== 'parts') {
+ slot = await reserveRun({ provider, productId });
+ if (!slot.ok) {
+ console.warn(`[model-generation] product ${productId}: ${slot.message}`);
+ provider = 'parts';
+ }
+ }
+
+ const startedAt = Date.now();
+ if (provider !== 'parts') {
+ try {
+ if (provider === 'hunyuan3d') {
+ const app = await withTimeout(Client.connect(SPACE_IDS.hunyuan3d, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
  const extraViews = await stageViews(views, tempDir);
  try {
  rawGlb = await generateWithHunyuan(app, imagePath, extraViews);
@@ -257,15 +269,37 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  rawGlb = await generateWithHunyuan(app, imagePath, null);
  }
  } else {
- const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
+ const app = await withTimeout(Client.connect(SPACE_IDS[provider], { token: process.env.HF_TOKEN }), 'Connecting to the Space');
  rawGlb = await generateWithInstantMesh(app, imagePath, tempDir);
+ }
+ await settleRun({ day: slot.day, entryKey: slot.entryKey, ok: true, ms: Date.now() - startedAt });
+ } catch (err) {
+ // The run keeps its slot whatever happens: nothing retries quietly and spends a second.
+ await settleRun({ day: slot.day, entryKey: slot.entryKey, ok: false, reason: err.message, ms: Date.now() - startedAt });
+ if (!/quota/i.test(String(err.message || ''))) throw err;
+ // The Space itself says the day's GPU is gone. Believe it, write the day off, and build
+ // the fast model so the seller is not left with nothing.
+ const spent = await markDaySpent({ reason: err.message, resetsAt: parseReset(err.message) });
+ console.warn(
+ `[model-generation] product ${productId}: GPU quota gone (${err.message}); ` +
+ `building the fast model instead, real generations back after ${spent.resetsAt.toISOString()}`
+ );
+ provider = 'parts';
+ }
+ }
+
+ if (provider === 'parts') {
+ // No Space is involved, so nothing is connected and nothing is polled.
+ const built = await generateWithPartsVision({ imagePath: prep.path, productId, tempDir, maxAttempts });
+ rawGlb = built.glb;
+ partsDoc = built.parts;
  }
 
  // The InstantMesh export carries vertex colours only, which phone AR viewers ignore
  // (they show a white model). Bake those colours into an embedded texture so AR shows
  // real colour. Hunyuan already returns a textured GLB and skips this.
  let storedGlb = rawGlb;
- if (PROVIDER === 'parts') {
+ if (provider === 'parts') {
  // The assembler writes one material per (colour, finish) pair, so the GLB already
  // shows real colour; there are no vertex colours to bake. Then the photo goes on the
  // front faces, which is what makes a box model read as the actual product.
@@ -286,7 +320,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  }
  console.log(`[model-generation] product ${productId}: assembled parts model, ${Math.round(rawGlb.length / 1024)}KB`);
  } else if (hasTextureImage(rawGlb)) {
- console.log(`[model-generation] product ${productId}: provider ${PROVIDER} returned a textured GLB, keeping it`);
+ console.log(`[model-generation] product ${productId}: provider ${provider} returned a textured GLB, keeping it`);
  } else {
  try {
  storedGlb = bakeVertexColorsToTexture(rawGlb, {

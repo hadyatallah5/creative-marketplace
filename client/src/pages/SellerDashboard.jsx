@@ -102,6 +102,18 @@ export default function SellerDashboard() {
   const [editModel, setEditModel] = useState(null);
   const [editBusy, setEditBusy] = useState(false);
 
+  const [quota, setQuota] = useState(null);
+
+  const loadQuota = useCallback(async () => {
+    try {
+      const data = await api('/products/generation/quota');
+      setQuota(data.quota);
+    } catch {
+      // The line is a courtesy, not a requirement: without it the buttons still work.
+      setQuota(null);
+    }
+  }, []);
+
   const loadProducts = useCallback(async () => {
     try {
       const data = await api('/products/mine');
@@ -113,7 +125,8 @@ export default function SellerDashboard() {
 
   useEffect(() => {
     loadProducts();
-  }, [loadProducts]);
+    loadQuota();
+  }, [loadProducts, loadQuota]);
 
   // While a model is being generated, refresh so the status settles on its own.
   const waiting = products.some((p) => p.modelStatus === 'pending' || p.modelStatus === 'processing');
@@ -179,6 +192,8 @@ export default function SellerDashboard() {
   }
 
   async function retryModel(productId) {
+    // A real generation spends a slot; the line beside the button has to agree afterwards.
+    setTimeout(loadQuota, 1500);
     setError('');
     setNotice('');
     try {
@@ -419,6 +434,13 @@ export default function SellerDashboard() {
                 </div>
 
                 <div className="row-actions">
+                  {quota && (
+                    <span className="seller-quota">
+                      {quota.remaining > 0
+                        ? `Takes about twenty seconds and uses one of the ${quota.budget} real generations left today (${quota.used} of ${quota.budget} used).`
+                        : `Today's real generations are used. This builds the fast version instead; real ones come back after ${new Date(quota.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`}
+                    </span>
+                  )}
                   {product.modelStatus !== 'ready' && (
                     <>
                       <label className="upload-inline">
