@@ -1340,3 +1340,25 @@ input[type='file']::file-selector-button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The hand-build box: reachable in one click, quiet enough not to look like the way in. */
+.parts-manual {
+  flex-basis: 100%;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.parts-manual summary {
+  cursor: pointer;
+  padding: 0.2rem 0;
+}
+.parts-manual textarea {
+  width: 100%;
+  margin: 0.35rem 0;
+  padding: 0.5rem 0.6rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  border: 1px solid #dbe3ee;
+  border-radius: 8px;
+  resize: vertical;
+}

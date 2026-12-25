@@ -79,6 +79,7 @@ function ViewPicker({ slots, setSlots, savedCount = 0 }) {
 }
 
 export default function SellerDashboard() {
+  const [partsText, setPartsText] = useState({});
   const [form, setForm] = useState(EMPTY_FORM);
   const [image, setImage] = useState(null);
   // Optional extra angles of the same product: { front, left, right, back } file objects.
@@ -181,6 +182,29 @@ export default function SellerDashboard() {
     setNotice('');
     try {
       await api(`/products/${productId}/model/retry`, { method: 'POST' });
+      await loadProducts();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  // Finish a build by hand: paste the parts JSON and the server assembles it with the
+  // same code the automated path uses. Reachable in one click, for when the free model
+  // pool refuses while a seller is standing in front of their committee.
+  async function buildFromParts(productId) {
+    setError('');
+    setNotice('');
+    let parsed;
+    try {
+      parsed = JSON.parse(partsText[productId] || '');
+    } catch (err) {
+      setError(`That is not valid JSON: ${err.message}`);
+      return;
+    }
+    try {
+      const data = await api(`/products/${productId}/parts`, { method: 'POST', body: parsed });
+      setNotice(`Built ${data.manifest.parts} parts from your JSON (${data.manifest.triangles} triangles)`);
+      setPartsText((prev) => ({ ...prev, [productId]: '' }));
       await loadProducts();
     } catch (err) {
       setError(err.message);
@@ -411,6 +435,23 @@ export default function SellerDashboard() {
                       >
                         Retry
                       </button>
+                      <details className="parts-manual">
+                        <summary>Paste parts JSON</summary>
+                        <textarea
+                          rows={4}
+                          spellCheck={false}
+                          placeholder='{"units":"cm","parts":[{"name":"top","type":"box","box":{"x":[0,100],"y":[70,74],"z":[0,50]},"colour":"#8b6b45","finish":"wood"}]}'
+                          value={partsText[product.id] || ''}
+                          onChange={(e) => setPartsText((prev) => ({ ...prev, [product.id]: e.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => buildFromParts(product.id)}
+                        >
+                          Build from JSON
+                        </button>
+                      </details>
                     </>
                   )}
                   {product.modelStatus === 'ready' && (
