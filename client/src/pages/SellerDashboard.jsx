@@ -431,6 +431,7 @@ export default function SellerDashboard() {
                   {product.modelStatus === 'failed' && product.modelError && (
                     <span className="seller-error">{product.modelError}</span>
                   )}
+                  {product.modelNotice && <span className="seller-note">{product.modelNotice}</span>}
                 </div>
 
                 <div className="row-actions">

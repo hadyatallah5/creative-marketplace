@@ -1370,3 +1370,10 @@ input[type='file']::file-selector-button {
   color: #6b7280;
   line-height: 1.35;
 }
+
+/* Which model the seller actually got, in one sentence. Not an error: the product works. */
+.seller-note {
+  font-size: 0.78rem;
+  color: #92400e;
+  line-height: 1.35;
+}

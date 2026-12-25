@@ -34,7 +34,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client, handle_file } from '@gradio/client';
-import { reserveRun, settleRun, markDaySpent, parseReset } from './gpuLedger.service.js';
+import { reserveRun, settleRun, markDaySpent, parseReset, GPU_SECONDS_PER_TRY } from './gpuLedger.service.js';
 import Product from '../models/Product.js';
 import { findFileByName, openDownloadStreamByName, saveModelVersioned } from '../storage/gridfs.js';
 import {
@@ -210,6 +210,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
 
  let rawGlb;
  let partsDoc = null;
+ let notice = null;
  // Prepare the photo first: a phone screenshot of a shopping app has a black frame and a
  // thumbnail strip around the product, and the vision model does better without them.
  // Fail-safe: on any doubt this hands back the original file.
@@ -252,6 +253,13 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  }
 
  const startedAt = Date.now();
+ // A run can die inside the Space for no fault of ours: one in three did on the night this
+ // was measured, in its last stage. His one generation of the day must not be lost to that,
+ // so a Space run is retried before anything is reported. Retries share the one slot: the
+ // product is what the allowance pays for, not the attempt.
+ const MAX_TRIES = Math.max(1, Number(process.env.MODEL_GENERATION_TRIES || 3));
+ let tries = 0;
+ let spaceError = null;
  if (provider !== 'parts') {
  try {
  if (provider === 'hunyuan3d') {
@@ -269,14 +277,55 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  rawGlb = await generateWithHunyuan(app, imagePath, null);
  }
  } else {
+ for (let attempt = 1; attempt <= MAX_TRIES; attempt += 1) {
+ tries = attempt;
+ const attemptAt = Date.now();
+ try {
  const app = await withTimeout(Client.connect(SPACE_IDS[provider], { token: process.env.HF_TOKEN }), 'Connecting to the Space');
  rawGlb = await generateWithInstantMesh(app, imagePath, tempDir);
+ console.log(`[model-generation] product ${productId}: Space run ${attempt}/${MAX_TRIES} ok in ${Date.now() - attemptAt}ms`);
+ spaceError = null;
+ break;
+ } catch (err) {
+ spaceError = err;
+ const ms = Date.now() - attemptAt;
+ console.warn(
+ `[model-generation] product ${productId}: Space run ${attempt}/${MAX_TRIES} failed after ${ms}ms: ${err.message}`
+ );
+ // A spent day will not answer on the second try either: stop here and keep the wait.
+ if (/quota/i.test(String(err.message || ''))) break;
  }
- await settleRun({ day: slot.day, entryKey: slot.entryKey, ok: true, ms: Date.now() - startedAt });
+ }
+ if (spaceError) throw spaceError;
+ }
+ await settleRun({
+ day: slot.day,
+ entryKey: slot.entryKey,
+ ok: true,
+ ms: Date.now() - startedAt,
+ tries,
+ gpuSecondsRequested: tries * GPU_SECONDS_PER_TRY,
+ });
  } catch (err) {
  // The run keeps its slot whatever happens: nothing retries quietly and spends a second.
- await settleRun({ day: slot.day, entryKey: slot.entryKey, ok: false, reason: err.message, ms: Date.now() - startedAt });
- if (!/quota/i.test(String(err.message || ''))) throw err;
+ await settleRun({
+ day: slot.day,
+ entryKey: slot.entryKey,
+ ok: false,
+ reason: err.message,
+ ms: Date.now() - startedAt,
+ tries,
+ gpuSecondsRequested: tries * GPU_SECONDS_PER_TRY,
+ });
+ if (!/quota/i.test(String(err.message || ''))) {
+ // Not the allowance: the Space let us down after every try. The product still gets a
+ // model, and the seller gets one plain line saying which one it is.
+ console.warn(
+ `[model-generation] product ${productId}: the Space failed ${tries} time(s) (${err.message}); building the fast model instead`
+ );
+ provider = 'parts';
+ notice = REAL_MODEL_MISSED_MESSAGE;
+ }
  // The Space itself says the day's GPU is gone. Believe it, write the day off, and build
  // the fast model so the seller is not left with nothing.
  const spent = await markDaySpent({ reason: err.message, resetsAt: parseReset(err.message) });
@@ -285,6 +334,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  `building the fast model instead, real generations back after ${spent.resetsAt.toISOString()}`
  );
  provider = 'parts';
+ notice = REAL_GENERATION_SPENT_MESSAGE(spent.resetsAt);
  }
  }
 
@@ -357,7 +407,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
 
  // iOS Quick Look needs no USDZ: model-viewer generates one from the GLB on the fly.
- return { modelUrl: `/uploads/${modelFilename}`, modelUrlIos: null, parts: partsDoc };
+ return { notice, modelUrl: `/uploads/${modelFilename}`, modelUrlIos: null, parts: partsDoc };
 }
 
 /**
@@ -407,6 +457,20 @@ const HEARTBEAT_MS = Number(process.env.MODEL_HEARTBEAT_MS || 30 * 1000);
 // in a second. The old shape (two attempts, then one every twelve minutes for two hours)
 // is kept only as a background nicety for products already parked in 'waiting'.
 const FIRST_ATTEMPTS = Math.max(1, Number(process.env.VISION_FIRST_ATTEMPTS || 1));
+
+// Said to the seller when the real model did not come through. One line, no stack traces.
+export const REAL_MODEL_MISSED_MESSAGE =
+ 'The real 3D model did not come through this time, so this is the fast version.';
+
+export const REAL_GENERATION_SPENT_MESSAGE = (resetsAt) => {
+ const when = new Intl.DateTimeFormat('en-GB', {
+ timeZone: process.env.GENERATION_TIMEZONE || 'Africa/Cairo',
+ hour: '2-digit',
+ minute: '2-digit',
+ hour12: false,
+ }).format(new Date(resetsAt));
+ return `Today's real 3D generation is used, so this is the fast version. Real ones come back after ${when}.`;
+};
 
 export const DEFERRED_MESSAGE =
   'The free model pool is used up for today, so this build was not started. Try again tomorrow.';
@@ -466,6 +530,7 @@ export async function enqueueModelGeneration(
       $set: {
         modelStatus: 'processing',
         modelError: null,
+        modelNotice: null,
         modelJobAt: now,
         modelClaimId: claimId,
         modelClaimAt: now,
@@ -533,6 +598,7 @@ async function runGeneration(productId, claimId, { maxAttempts = FIRST_ATTEMPTS 
     });
 
     await finish({
+      modelNotice: result.notice ?? null,
       modelUrl: result.modelUrl,
       modelUrlIos: result.modelUrlIos ?? null,
       modelStatus: 'ready',

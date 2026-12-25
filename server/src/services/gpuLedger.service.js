@@ -26,6 +26,8 @@ const entrySchema = new mongoose.Schema(
     ok: { type: Boolean, default: null },
     reason: { type: String, default: null },
     ms: { type: Number, default: null },
+    gpuSecondsRequested: { type: Number, default: null },
+    tries: { type: Number, default: null },
   },
   { _id: false }
 );
@@ -36,6 +38,7 @@ const daySchema = new mongoose.Schema({
   used: { type: Number, default: 0 },
   spent: { type: Boolean, default: false },
   spentReason: { type: String, default: null },
+  spentAt: { type: Date, default: null },
   resetsAt: { type: Date, default: null },
   entries: { type: [entrySchema], default: [] },
 });
@@ -150,7 +153,13 @@ export async function reserveRun({ provider, productId, now = new Date() }) {
   // A day can be written off with a reset later than midnight (the Space states its own
   // wait, and it is usually the next morning). Until that moment nothing is spent, even
   // though the calendar has moved on.
-  const held = await LedgerDay.findOne({ spent: true, resetsAt: { $gt: now } }).sort({ resetsAt: -1 }).lean();
+  // A spent day holds until its stated reset, and never less than ten the next morning:
+  // the free GPU window runs on its own clock, so one minute past midnight is still spent.
+  const since = new Date(now.getTime() - 36 * 3600 * 1000);
+  const recent = await LedgerDay.findOne({ spent: true, spentAt: { $gte: since } }).sort({ spentAt: -1 }).lean();
+  const morning = nextMorning(now);
+  const heldUntil = recent ? new Date(Math.max(new Date(recent.resetsAt || 0).getTime(), morning.getTime())) : null;
+  const held = heldUntil && heldUntil.getTime() > now.getTime() ? { ...recent, resetsAt: heldUntil } : null;
   if (held) {
     return {
       ok: false,
@@ -200,13 +209,29 @@ export async function reserveRun({ provider, productId, now = new Date() }) {
   };
 }
 
-export async function settleRun({ day, entryKey, ok, reason = null, ms = null }) {
+export async function settleRun({ day, entryKey, ok, reason = null, ms = null, gpuSecondsRequested = null, tries = null }) {
   if (!day || !entryKey) return;
   await LedgerDay.updateOne(
     { day, 'entries.key': entryKey },
-    { $set: { 'entries.$.ok': ok, 'entries.$.reason': reason ? String(reason).slice(0, 300) : null, 'entries.$.ms': ms } }
+    {
+      $set: {
+        'entries.$.ok': ok,
+        'entries.$.reason': reason ? String(reason).slice(0, 300) : null,
+        'entries.$.ms': ms,
+        'entries.$.gpuSecondsRequested': gpuSecondsRequested,
+        'entries.$.tries': tries,
+      },
+    }
   );
 }
+
+/**
+ * What a run is expected to ask the GPU for. InstantMesh's own Space states it: sixty
+ * seconds for the multi-view stage. This is what the Space requests, not what the account
+ * is charged, which only Hugging Face can say. Recorded so a failure's cost is not a
+ * mystery later.
+ */
+export const GPU_SECONDS_PER_TRY = Number(process.env.GPU_SECONDS_PER_TRY || 60);
 
 /** The day is gone: the Space said so. Nothing else tries until the reset. */
 export async function markDaySpent({ reason, resetsAt = null, now = new Date() }) {
@@ -215,7 +240,7 @@ export async function markDaySpent({ reason, resetsAt = null, now = new Date() }
   await LedgerDay.updateOne(
     { day },
     {
-      $set: { spent: true, spentReason: String(reason || 'quota exhausted').slice(0, 300), resetsAt: reset },
+      $set: { spent: true, spentAt: now, spentReason: String(reason || 'quota exhausted').slice(0, 300), resetsAt: reset },
       $setOnInsert: { day, budget: DAILY_BUDGET, used: 0 },
     },
     { upsert: true }

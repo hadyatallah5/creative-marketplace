@@ -30,6 +30,10 @@ const productSchema = new mongoose.Schema(
     modelStatus: { type: String, enum: MODEL_STATUSES, default: 'pending', index: true },
     modelError: { type: String, default: null },
 
+    // One plain sentence about the model the seller ended up with ("the real one did not
+    // come through, this is the fast version"). Not an error: the product is usable.
+    modelNotice: { type: String, default: null },
+
     // How many times a generation job has been started for this product. The job lives in
     // the server's memory, so a restart loses it; modelRecovery.service.js re-enqueues an
     // interrupted product at boot and uses this counter to stop after a bounded number of
