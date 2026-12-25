@@ -18,28 +18,6 @@ const STATUS_LABEL = {
  * intent hands the model to Google's own viewer, which is the app that actually draws AR.
  * model-viewer's activateAR() is kept for iOS Quick Look, where it works.
  */
-/**
- * Google's documented link form. Chrome on Android routes this to Scene Viewer through
- * App Links, which is the path a plain web link takes, so it is tried before the intent.
- */
-function sceneViewerUrl(modelUrl, mode = 'ar_preferred') {
-  return `https://arvr.google.com/scene-viewer/1.0?file=${encodeURIComponent(modelUrl)}&mode=${mode}`;
-}
-
-function sceneViewerIntent(modelUrl, fallbackUrl) {
-  const file = encodeURIComponent(modelUrl);
-  const fallback = encodeURIComponent(fallbackUrl || modelUrl);
-  return (
-    `intent://arvr.google.com/scene-viewer/1.0?file=${file}&mode=ar_only` +
-    `#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;` +
-    `S.browser_fallback_url=${fallback};end;`
-  );
-}
-
-// Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
-// came from, or two people argue about a page that no longer exists.
-const AR_BUILD = 'ar-9 camera view on android';
-
 export default function ProductDetail() {
   const { id } = useParams();
   const [product, setProduct] = useState(null);
@@ -194,9 +172,8 @@ export default function ProductDetail() {
               className="btn btn-primary"
               disabled={!modelLoaded}
               onClick={() => {
-                // activateAR() stays inside the tap: Android refuses a launch that is not
-                // part of the user's gesture, and mounting the viewer earlier does not
-                // change that.
+                // iPhone: Quick Look through the viewer, inside the tap. Android never
+                // reaches here; it opens the camera view instead.
                 const viewer = viewerRef.current;
                 const android = /android/i.test(navigator.userAgent);
                 setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} tap received (${android ? 'android' : 'not android'})`]);
@@ -275,10 +252,7 @@ export default function ProductDetail() {
   `error: ${arError || 'none'}`,
   `log: ${arLog.length ? arLog.join(' | ') : 'nothing yet'}`,
   `android: ${/android/i.test(navigator.userAgent)}`,
-  `scene-viewer link (opened in a new tab if the intent fails):`,
-  `${sceneViewerUrl(glb || '')}`,
-  `scene-viewer intent (fired first):`,
-  `${sceneViewerIntent(glb || '', typeof window !== 'undefined' ? window.location.href : '')}`,
+  `android camera path: ${/android/i.test(navigator.userAgent) ? 'camera view (no ARCore)' : 'not used'}`,
 ].join('\n')}
                 </pre>
               )}
