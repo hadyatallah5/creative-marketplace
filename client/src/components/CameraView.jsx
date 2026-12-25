@@ -32,6 +32,19 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
   const yaw = useRef(35);
   const pitch = useRef(78);
   const radius = useRef(105);
+  // Where he has put the product in the frame, in pixels from the centre. One finger drags
+  // it there, the way you would place a real object; it can never leave the frame.
+  const pos = useRef({ x: 0, y: 0 });
+
+  const applyPan = useCallback(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const limitX = window.innerWidth * 0.34;
+    const limitY = window.innerHeight * 0.34;
+    pos.current.x = Math.max(-limitX, Math.min(limitX, pos.current.x));
+    pos.current.y = Math.max(-limitY, Math.min(limitY, pos.current.y));
+    viewer.style.transform = `translate(${pos.current.x.toFixed(1)}px, ${pos.current.y.toFixed(1)}px)`;
+  }, []);
 
   const apply = useCallback(() => {
     // One choke point: every path (drag, pinch, sensor, buttons) ends here, so the clamp
@@ -148,11 +161,12 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         return;
       }
       if (!last) return;
-      // Sideways is the turn; up and down only nudges the tilt inside the band.
-      yaw.current -= (event.clientX - last.x) * 0.5;
-      pitch.current = clampPolar(pitch.current - (event.clientY - last.y) * 0.12);
+      // One finger puts the product where he wants it. Turning lives on the buttons and on
+      // the sensor, so a drag never changes the angle.
+      pos.current.x += event.clientX - last.x;
+      pos.current.y += event.clientY - last.y;
       last = { x: event.clientX, y: event.clientY };
-      apply();
+      applyPan();
     }
     function up(event) {
       pointers.delete(event.pointerId);
@@ -202,6 +216,17 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         style={{ background: 'transparent', width: '100%', height: '100%', touchAction: 'none' }}
       />
       <div className="cam-controls">
+        <button
+          type="button"
+          className="cam-ctl"
+          aria-label="recentre"
+          onClick={() => {
+            pos.current = { x: 0, y: 0 };
+            applyPan();
+          }}
+        >
+          ⌖
+        </button>
         <button type="button" className="cam-ctl" aria-label="rotate left" onClick={() => nudge(20)}>
           ↺
         </button>
@@ -217,7 +242,7 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
       </div>
       <div className="cam-bar">
         <span className="cam-hint" dir="rtl" lang="ar">
-          اسحب بإصبع للف، وبإصبعين للتحجيم
+          اسحب بإصبع لتحريك المنتج، وبإصبعين للتحجيم، والزرار للف
         </span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
           إغلاق
