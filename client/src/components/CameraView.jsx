@@ -15,8 +15,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * and a model that sways whenever the hand holding the phone moves is worse than no motion
  * at all.
  */
-const MIN_RADIUS = 60;
-const MAX_RADIUS = 240;
+// How close and how far the product can be taken: right up to the camera, or small enough
+// to sit on a table across the room.
+const MIN_RADIUS = 25;
+const MAX_RADIUS = 400;
 // The polar angle: 90 is eye level, smaller looks down on the top, larger looks up at the
 // underside. The band stops short of 0 and 180, so top and bottom views are reachable and a
 // full inversion, where the model lies on its back, is not.
@@ -170,10 +172,11 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     };
   }, [apply]);
 
-  const nudge = (dyaw = 0, dradius = 0) => {
+  const nudge = (dyaw = 0, zoomFactor = 1) => {
     yaw.current += dyaw;
     pitch.current = clampPolar(pitch.current);
-    radius.current = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius.current + dradius));
+    // Multiplicative steps: from 25% to 400% in a handful of taps, not twenty.
+    radius.current = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius.current * zoomFactor));
     apply();
   };
 
@@ -217,10 +220,10 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         <button type="button" className="cam-ctl" aria-label="rotate left" onClick={() => nudge(20)}>
           ↺
         </button>
-        <button type="button" className="cam-ctl" aria-label="smaller" onClick={() => nudge(0, 20)}>
+        <button type="button" className="cam-ctl" aria-label="smaller" onClick={() => nudge(0, 1.3)}>
           −
         </button>
-        <button type="button" className="cam-ctl" aria-label="bigger" onClick={() => nudge(0, -20)}>
+        <button type="button" className="cam-ctl" aria-label="bigger" onClick={() => nudge(0, 0.77)}>
           +
         </button>
         <button type="button" className="cam-ctl" aria-label="rotate right" onClick={() => nudge(-20)}>
