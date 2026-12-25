@@ -9,21 +9,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * video. It is a presentation layer, not tracking, and it is inert until it is touched.
  *
  * Everything here drives the camera-orbit attribute directly instead of trusting the
- * viewer's defaults inside an overlay: one finger drags to place the product, two fingers
- * pinch to size it, and the on-screen buttons turn it. The phone's own orientation is
- * deliberately not read: the model must sit still in the room unless he touches the screen,
- * and a model that sways whenever the hand holding the phone moves is worse than no motion
- * at all.
+ * viewer's defaults inside an overlay: one finger turns the product on both axes the way the
+ * plain 3D preview does, two fingers pinch to size it and drag to place it, and the on-screen
+ * buttons turn it a step at a time. The phone's own orientation is deliberately not read: the
+ * model must sit still in the room unless he touches the screen, and a model that sways
+ * whenever the hand holding the phone moves is worse than no motion at all.
  */
 // How close and how far the product can be taken: right up to the camera, or small enough
 // to sit on a table across the room.
 const MIN_RADIUS = 25;
 const MAX_RADIUS = 400;
-// The polar angle: 90 is eye level, smaller looks down on the top, larger looks up at the
-// underside. The band stops short of 0 and 180, so top and bottom views are reachable and a
-// full inversion, where the model lies on its back, is not.
-const MIN_POLAR = 40;
-const MAX_POLAR = 140;
+// The polar angle: 90 is eye level, 0 looks straight down on the top, 180 looks straight up
+// at the underside. It runs the whole way, the same freedom the plain 3D preview gives, so he
+// can tip the product right over. The half-degree margin keeps the camera off the exact poles,
+// where the view is degenerate.
+const MIN_POLAR = 0.5;
+const MAX_POLAR = 179.5;
+// One finger turns the product at this many degrees per pixel of drag, on both axes.
+const TURN_PER_PIXEL = 0.55;
 const clampPolar = (value) => Math.max(MIN_POLAR, Math.min(MAX_POLAR, value));
 
 export default function CameraView({ src, poster, name, onClose, onUnavailable }) {
@@ -101,8 +104,8 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     let startRadius = radius.current;
     let startAngle = 0;
     let startYaw = yaw.current;
-    let startMidY = 0;
-    let startPitch = pitch.current;
+    let startMid = { x: 0, y: 0 };
+    let startPos = { x: 0, y: 0 };
     let last = null;
 
     const pair = () => [...pointers.values()];
@@ -123,8 +126,10 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         startAngle = angle();
         startYaw = yaw.current;
         const [a, b] = pair();
-        startMidY = (a.y + b.y) / 2;
-        startPitch = pitch.current;
+        startMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        // Two fingers place the product too: their midpoint carries it, from where it was
+        // when the second finger landed.
+        startPos = { ...pos.current };
       }
       last = { x: event.clientX, y: event.clientY };
     }
@@ -138,20 +143,23 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         if (turned > 180) turned -= 360;
         if (turned < -180) turned += 360;
         yaw.current = startYaw - turned;
-        // Moving both fingers up or down tilts the view, in the same gesture.
+        // Moving both fingers places the product, in the same gesture: the midpoint's
+        // travel is the product's travel, and the clamp keeps it in the frame.
         const [p1, p2] = pair();
-        const midY = (p1.y + p2.y) / 2;
-        pitch.current = clampPolar(startPitch + (midY - startMidY) * 0.35);
+        pos.current.x = startPos.x + ((p1.x + p2.x) / 2 - startMid.x);
+        pos.current.y = startPos.y + ((p1.y + p2.y) / 2 - startMid.y);
+        applyPan();
         apply();
         return;
       }
       if (!last) return;
-      // One finger puts the product where he wants it. Turning lives on the buttons, so a
-      // drag never changes the angle.
-      pos.current.x += event.clientX - last.x;
-      pos.current.y += event.clientY - last.y;
+      // One finger turns it, on both axes, the way the plain 3D preview does: drag sideways
+      // to spin it round, drag up or down to tip it over. Nothing here is limited to a band
+      // short of the poles.
+      yaw.current -= (event.clientX - last.x) * TURN_PER_PIXEL;
+      pitch.current = clampPolar(pitch.current - (event.clientY - last.y) * TURN_PER_PIXEL);
       last = { x: event.clientX, y: event.clientY };
-      applyPan();
+      apply();
     }
     function up(event) {
       pointers.delete(event.pointerId);
@@ -234,7 +242,7 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
       </div>
       <div className="cam-bar">
         <span className="cam-hint" dir="rtl" lang="ar">
-          اسحب بإصبع لتحريك المنتج، وبإصبعين للتحجيم، والزرار للف
+          اسحب بإصبع للف المنتج، وبإصبعين للتحجيم والتحريك
         </span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
           إغلاق

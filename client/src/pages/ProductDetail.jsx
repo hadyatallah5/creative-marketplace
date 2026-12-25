@@ -213,8 +213,9 @@ export default function ProductDetail() {
 
           {ready && (
             <div className="ar-panel">
-              {/* One viewer covers both platforms: WebXR / Scene Viewer on Android,
-                  Quick Look on iOS (USDZ built on the fly from the GLB). */}
+              {/* One viewer covers both platforms. On Android the Arabic button above opens
+                  the camera view, so the viewer's own AR button is switched off: two doors to
+                  the same room confuse a demo. On iOS the viewer's Quick Look button stays. */}
               <div className="ar-viewer">
                 <model-viewer
                   ref={viewerRef}
@@ -230,6 +231,7 @@ export default function ProductDetail() {
                   shadow-softness="0.8"
                   camera-orbit="35deg 72deg 105%"
                   poster={assetUrl(product.imageUrl)}
+                  className={/android/i.test(navigator.userAgent) ? 'ar-viewer-one-button' : undefined}
                   style={{ width: '100%', height: '100%' }}
                 >
                   <button slot="ar-button" className="ar-button">
@@ -283,9 +285,9 @@ export default function ProductDetail() {
                   </p>
                 )
               ) : (
-                <p className="muted">
-                  Opens AR on iPhone (Quick Look) and Android (WebXR or Scene Viewer).
-                </p>
+                !/android/i.test(navigator.userAgent) && (
+                  <p className="muted">Opens AR on iPhone (Quick Look).</p>
+                )
               )}
             </div>
           )}

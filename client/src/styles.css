@@ -655,6 +655,13 @@ a:hover {
   background: linear-gradient(160deg, var(--sky-100), var(--sky-50));
 }
 
+/* Android: one control only. The Arabic button above opens the camera view, so the
+   viewer's built-in AR button and its caption stay out of the way. iPhone keeps Quick Look. */
+.ar-viewer-one-button .ar-button,
+.ar-viewer-one-button::part(default-ar-button) {
+  display: none;
+}
+
 .ar-button {
   position: absolute;
   bottom: 1rem;
