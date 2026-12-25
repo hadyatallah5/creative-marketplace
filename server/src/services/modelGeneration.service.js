@@ -206,9 +206,22 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
 
  let rawGlb;
  let partsDoc = null;
+ // Prepare the photo first: a phone screenshot of a shopping app has a black frame and a
+ // thumbnail strip around the product, and the vision model does better without them.
+ // Fail-safe: on any doubt this hands back the original file.
+ const prep = await preparePhoto(imagePath, tempDir);
+ if (prep.prepared) {
+ console.log(
+ `[photo-prep] cropped to ${prep.detail.crop.width}x${prep.detail.crop.height} from ` +
+ `${prep.detail.crop.from.width}x${prep.detail.crop.from.height} in ${prep.detail.ms}ms`
+ );
+ } else {
+ console.log(`[photo-prep] left the photo alone: ${prep.detail.reason}`);
+ }
+
  if (PROVIDER === 'parts') {
  // No Space is involved, so nothing is connected and nothing is polled.
- const built = await generateWithPartsVision({ imagePath, productId, tempDir, maxAttempts });
+ const built = await generateWithPartsVision({ imagePath: prep.path, productId, tempDir, maxAttempts });
  rawGlb = built.glb;
  partsDoc = built.parts;
  } else if (PROVIDER === 'hunyuan3d') {
