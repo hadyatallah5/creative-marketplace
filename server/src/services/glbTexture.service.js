@@ -692,7 +692,8 @@ export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
           const u = (pos.values[i * 3] - minX) / spanX;
           const v = (pos.values[i * 3 + 1] - minY) / spanY;
           uvs[i * 2] = inset + u * (1 - 2 * inset);
-          uvs[i * 2 + 1] = inset + v * (1 - 2 * inset);
+          // glTF puts the UV origin at the top-left, the model's Y points up.
+          uvs[i * 2 + 1] = inset + (1 - v) * (1 - 2 * inset);
         }
         const uvAccessor = addFloatAccessor(uvs, 'VEC2', 2);
         rebuilt.push({
