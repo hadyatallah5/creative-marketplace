@@ -33,7 +33,11 @@ export default function ProductDetail() {
   // ios-src is optional: with ar-modes including quick-look and no ios-src,
   // model-viewer generates the USDZ on the fly when AR is pressed.
   const usdz = assetUrl(product.modelUrlIos);
-  const ready = product.modelStatus === 'ready' && Boolean(glb);
+  // A model already on the shelf is shown even while a new one is being built: the buyer
+  // keeps the product they came for until the replacement lands, and never sees a gap.
+  const hasModel = Boolean(glb);
+  const rebuilding = hasModel && product.modelStatus !== 'ready';
+  const ready = hasModel;
   const arLabel = ready ? 'View in your room' : STATUS_LABEL[product.modelStatus] || 'Preparing 3D model...';
 
   return (
@@ -65,7 +69,7 @@ export default function ProductDetail() {
             )}
             <li>
               <span className="fact-label">3D preview</span>
-              <span className="fact-value">{ready ? 'Ready' : 'Not ready yet'}</span>
+              <span className="fact-value">{ready ? (rebuilding ? 'Ready (updating)' : 'Ready') : 'Not ready yet'}</span>
             </li>
           </ul>
 

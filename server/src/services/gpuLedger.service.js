@@ -132,6 +132,24 @@ export async function ledgerState(now = new Date()) {
  * Never throws for a spent day: the caller falls back to the fast path.
  */
 export async function reserveRun({ provider, productId, now = new Date() }) {
+  // A day can be written off with a reset later than midnight (the Space states its own
+  // wait, and it is usually the next morning). Until that moment nothing is spent, even
+  // though the calendar has moved on.
+  const held = await LedgerDay.findOne({ spent: true, resetsAt: { $gt: now } }).sort({ resetsAt: -1 }).lean();
+  if (held) {
+    return {
+      ok: false,
+      day: held.day,
+      budget: held.budget,
+      used: held.used,
+      remaining: 0,
+      spent: true,
+      spentReason: held.spentReason,
+      resetsAt: held.resetsAt,
+      message: refusalMessage({ used: held.used, budget: held.budget, resetsAt: held.resetsAt }),
+    };
+  }
+
   const day = dayKey(now);
   await LedgerDay.updateOne(
     { day },
