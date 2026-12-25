@@ -90,24 +90,34 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     };
   }, [onUnavailable]);
 
-  // Touch and mouse: one pointer rotates, two pointers pinch.
+  // Touch and mouse: one pointer places the product, two pointers scale and twist it.
   useEffect(() => {
     const surface = viewerRef.current;
     if (!surface) return undefined;
     const pointers = new Map();
     let startDistance = 0;
     let startRadius = radius.current;
+    let startAngle = 0;
+    let startYaw = yaw.current;
     let last = null;
 
+    const pair = () => [...pointers.values()];
     const distance = () => {
-      const [a, b] = [...pointers.values()];
+      const [a, b] = pair();
       return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    // The angle of the line between the two fingers: its change is the twist.
+    const angle = () => {
+      const [a, b] = pair();
+      return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
     };
     function down(event) {
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size === 2) {
         startDistance = distance();
         startRadius = radius.current;
+        startAngle = angle();
+        startYaw = yaw.current;
       }
       last = { x: event.clientX, y: event.clientY };
     }
@@ -115,7 +125,12 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
       if (!pointers.has(event.pointerId)) return;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size >= 2 && startDistance > 0) {
+        // Two fingers do both at once: spreading them scales, twisting them turns.
         radius.current = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, (startRadius * startDistance) / distance()));
+        let turned = angle() - startAngle;
+        if (turned > 180) turned -= 360;
+        if (turned < -180) turned += 360;
+        yaw.current = startYaw - turned;
         apply();
         return;
       }
