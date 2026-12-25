@@ -14,11 +14,12 @@ const STATUS_LABEL = {
 
 export default function ProductDetail() {
   const { id } = useParams();
-  const [searchParams] = useSearchParams();
   const [product, setProduct] = useState(null);
   const [error, setError] = useState('');
-  // "View in AR" on a product card links here with ?ar=1 and opens the panel.
-  const [showAr, setShowAr] = useState(searchParams.get('ar') === '1');
+  // The viewer is mounted as soon as the product arrives: the button that launches AR is
+  // then the button the buyer actually sees, and one tap reaches the camera. The cost is
+  // the model download the viewer would do on the first tap anyway.
+  const [modelLoaded, setModelLoaded] = useState(false);
   // AR is a device capability, not a promise: iPhone opens Quick Look, an Android phone
   // needs Google Play Services for AR underneath WebXR or Scene Viewer. When the phone
   // cannot do it, say so and point at Google's app instead of showing a button that fails.
@@ -30,7 +31,7 @@ export default function ProductDetail() {
   const [arStatus, setArStatus] = useState(null);
 
   useEffect(() => {
-    if (!showAr || !product?.modelUrl) return undefined;
+    if (!product?.modelUrl) return undefined;
     const viewer = viewerRef.current;
     if (!viewer) return undefined;
     const check = () => setArAvailable(Boolean(viewer.canActivateAR));
@@ -45,7 +46,7 @@ export default function ProductDetail() {
       viewer.removeEventListener('load', check);
       viewer.removeEventListener('ar-status', onStatus);
     };
-  }, [showAr, product?.id, product?.modelUrl]);
+  }, [product?.id, product?.modelUrl]);
 
 
   useEffect(() => {
@@ -106,14 +107,11 @@ export default function ProductDetail() {
             <button
               type="button"
               className="btn btn-primary"
+              disabled={!modelLoaded || arAvailable === false || arStatus === 'failed'}
               onClick={() => {
-                // The tap that reaches the camera has to be this one: activateAR() runs
-                // inside the gesture, on a viewer that is already loaded. A launch queued
-                // for later is a launch Android refuses.
-                if (!showAr) {
-                  setShowAr(true);
-                  return;
-                }
+                // activateAR() stays inside the tap: Android refuses a launch that is not
+                // part of the user's gesture, and mounting the viewer earlier does not
+                // change that.
                 const viewer = viewerRef.current;
                 if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
                   viewer.activateAR();
@@ -125,21 +123,16 @@ export default function ProductDetail() {
               title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
             >
               {ready
-                ? !showAr
-                  ? 'View 3D preview'
+                ? !modelLoaded
+                  ? 'Loading 3D...'
                   : arAvailable === false || arStatus === 'failed'
                     ? 'View 3D preview'
                     : 'View in your room'
                 : arLabel}
             </button>
-            {showAr && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAr(false)}>
-                Hide preview
-              </button>
-            )}
           </div>
 
-          {ready && showAr && (
+          {ready && (
             <div className="ar-panel">
               {/* One viewer covers both platforms: WebXR / Scene Viewer on Android,
                   Quick Look on iOS (USDZ built on the fly from the GLB). */}
@@ -151,6 +144,7 @@ export default function ProductDetail() {
                   alt={product.name}
                   ar
                   ar-modes="webxr scene-viewer quick-look"
+                  onLoad={() => setModelLoaded(true)}
                   camera-controls
                   environment-image="neutral"
                   exposure="1.1"
