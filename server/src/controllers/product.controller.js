@@ -81,6 +81,9 @@ export async function listMyProducts(req, res, next) {
         ...toPublicJSON(p),
         // The reason a generation failed is for its own seller, never for buyers.
         modelError: p.modelError || null,
+        // Which generator produced this model, and why it was not the main one. Seller only.
+        modelProvider: p.modelProvider || null,
+        modelFallbackReason: p.modelFallbackReason || null,
         parts: p.parts || null,
       })),
     });

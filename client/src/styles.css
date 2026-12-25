@@ -1378,6 +1378,27 @@ input[type='file']::file-selector-button {
   line-height: 1.35;
 }
 
+/* The generator that produced this model, and a louder version of it when that generator
+   was the fallback rather than the first choice. */
+.pill-provider {
+  background: var(--sky-100);
+  color: var(--sky-800);
+}
+
+.pill-fallback {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+/* The Space's own error, in the seller's words, under the sentence that explains it. */
+.seller-reason {
+  font-size: 0.72rem;
+  color: #92400e;
+  opacity: 0.85;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
 /* Which model the seller actually got, in one sentence. Not an error: the product works. */
 .seller-note {
   font-size: 0.78rem;

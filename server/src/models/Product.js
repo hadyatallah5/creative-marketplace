@@ -34,6 +34,12 @@ const productSchema = new mongoose.Schema(
     // come through, this is the fast version"). Not an error: the product is usable.
     modelNotice: { type: String, default: null },
 
+    // Which generator actually produced the model that is being served - trellis2,
+    // instantmesh, hunyuan3d or parts - and, when it is not the first choice, the error the
+    // first choice gave. The dashboard shows both, so a fallback is visible without a log.
+    modelProvider: { type: String, default: null },
+    modelFallbackReason: { type: String, default: null },
+
     // How many times a generation job has been started for this product. The job lives in
     // the server's memory, so a restart loses it; modelRecovery.service.js re-enqueues an
     // interrupted product at boot and uses this counter to stop after a bounded number of

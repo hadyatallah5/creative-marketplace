@@ -11,6 +11,15 @@ function formatBox(box) {
   return [axis('x'), axis('y'), axis('z')].filter(Boolean).join(' · ');
 }
 
+// Which generator produced the model. Shown on every product, so "this one came from the
+// fallback" is visible in the dashboard rather than only in the server log.
+const PROVIDER_TEXT = {
+  trellis2: 'TRELLIS.2',
+  instantmesh: 'InstantMesh',
+  hunyuan3d: 'Hunyuan3D',
+  parts: 'fast parts',
+};
+
 const STATUS_TEXT = {
   pending: 'preparing 3D model',
   processing: 'generating 3D model',
@@ -427,11 +436,25 @@ export default function SellerDashboard() {
                       {STATUS_TEXT[product.modelStatus] || product.modelStatus}
                     </span>
                     {product.hidden && <span className="pill pill-hidden">Hidden</span>}
+                    {product.modelProvider && (
+                      <span
+                        className={`pill ${
+                          product.modelNotice ? 'pill-fallback' : 'pill-provider'
+                        }`}
+                        title={product.modelFallbackReason || ''}
+                      >
+                        {PROVIDER_TEXT[product.modelProvider] || product.modelProvider}
+                        {product.modelNotice ? ' · fallback' : ''}
+                      </span>
+                    )}
                   </span>
                   {product.modelStatus === 'failed' && product.modelError && (
                     <span className="seller-error">{product.modelError}</span>
                   )}
                   {product.modelNotice && <span className="seller-note">{product.modelNotice}</span>}
+                  {product.modelFallbackReason && (
+                    <span className="seller-reason">{product.modelFallbackReason}</span>
+                  )}
                 </div>
 
                 <div className="row-actions">

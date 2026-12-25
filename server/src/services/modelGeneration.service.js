@@ -80,6 +80,15 @@ const TRIES = {
 };
 // From the Space's own UI. 150k faces and a 1024 texture are what produced the two models
 // that matched his photos; the run takes about 11.6s at these settings.
+// What a seller reads instead of an internal name.
+const PROVIDER_LABELS = {
+ trellis2: 'TRELLIS.2',
+ instantmesh: 'InstantMesh',
+ hunyuan3d: 'Hunyuan3D',
+ parts: 'the fast parts builder',
+};
+const providerLabel = (name) => PROVIDER_LABELS[name] || name;
+
 const TRELLIS_DEFAULTS = {
  seed: Number(process.env.TRELLIS_SEED || 42),
  randomize: false,
@@ -294,6 +303,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  let rawGlb;
  let partsDoc = null;
  let notice = null;
+ let fallbackReason = null;
  // Prepare the photo first: a phone screenshot of a shopping app has a black frame and a
  // thumbnail strip around the product, and the vision model does better without them.
  // Fail-safe: on any doubt this hands back the original file.
@@ -367,6 +377,9 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // shares the one slot: the product is what the allowance pays for, not the attempt.
  let tries = 0;
  let spaceError = null;
+ // Every failed attempt, in order, with the Space's own words. This is what the seller sees
+ // when the model they got is the fallback, and what the Render log shows for us.
+ const failures = [];
  if (provider !== 'parts') {
  try {
  for (const name of chain) {
@@ -383,8 +396,11 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  break;
  } catch (err) {
  failed = err;
- console.warn(
- `[model-generation] product ${productId}: ${name} run ${attempt}/${attempts} failed after ${Date.now() - attemptAt}ms: ${err.message}`
+ failures.push({ provider: name, error: String(err.message || err) });
+ // Loud on purpose: a fallback is a worse model for the seller, and the only way to
+ // notice it is to read this line. console.error survives the log level in production.
+ console.error(
+ `[model-generation] product ${productId}: ${name} run ${attempt}/${attempts} FAILED after ${Date.now() - attemptAt}ms: ${err.message}`
  );
  // A spent day will not answer on the second try either: stop here and keep the wait.
  if (/quota/i.test(String(err.message || ''))) break;
@@ -393,9 +409,24 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  if (!failed) break;
  spaceError = failed;
  if (/quota/i.test(String(failed.message || ''))) break;
- console.warn(`[model-generation] product ${productId}: ${name} did not deliver; moving to the next provider`);
+ const nextName = chain[chain.indexOf(name) + 1];
+ console.error(
+ `[model-generation] product ${productId}: ${name} did not deliver (${failed.message}); ` +
+ (nextName ? `falling back to ${nextName}` : 'no Space provider left, the fast model will be used')
+ );
  }
  if (!rawGlb) throw spaceError || new Error('No provider returned a model');
+ // A model from anywhere but the first provider is a fallback: the seller must be able to
+ // see that on the product, not just in the log.
+ const primary = chain[0];
+ if (provider !== primary) {
+ const reason = failures.find((f) => f.provider === primary)?.error || 'it did not answer';
+ notice = `The main generator (${providerLabel(primary)}) did not answer, so this model came from ${providerLabel(provider)}.`;
+ fallbackReason = reason.slice(0, MAX_ERROR_LENGTH);
+ console.error(
+ `[model-generation] product ${productId}: SERVED BY FALLBACK ${provider} after ${primary} failed: ${reason}`
+ );
+ }
  await settleRun({
  day: slot.day,
  entryKey: slot.entryKey,
@@ -423,6 +454,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  );
  provider = 'parts';
  notice = REAL_MODEL_MISSED_MESSAGE;
+ fallbackReason = String(err.message || err).slice(0, MAX_ERROR_LENGTH);
  } else {
  // The Space itself says the day's GPU is gone. Believe it, write the day off, and build
  // the fast model so the seller is not left with nothing.
@@ -524,7 +556,14 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
 
  // iOS Quick Look needs no USDZ: model-viewer generates one from the GLB on the fly.
- return { notice, modelUrl: `/uploads/${modelFilename}`, modelUrlIos: null, parts: partsDoc };
+ return {
+ notice,
+ modelProvider: provider,
+ modelFallbackReason: fallbackReason,
+ modelUrl: `/uploads/${modelFilename}`,
+ modelUrlIos: null,
+ parts: partsDoc,
+ };
 }
 
 /**
@@ -716,6 +755,8 @@ async function runGeneration(productId, claimId, { maxAttempts = FIRST_ATTEMPTS 
 
     await finish({
       modelNotice: result.notice ?? null,
+      modelProvider: result.modelProvider ?? null,
+      modelFallbackReason: result.modelFallbackReason ?? null,
       modelUrl: result.modelUrl,
       modelUrlIos: result.modelUrlIos ?? null,
       modelStatus: 'ready',
