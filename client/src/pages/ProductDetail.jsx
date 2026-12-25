@@ -206,46 +206,6 @@ export default function ProductDetail() {
                     setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} opening the camera view`]);
                     return;
                   }
-                  if (false) {
-                    // Three ways in, tried in the order Google documents them for the web:
-                    // the link form first, then the explicit intent, then the viewer's own
-                    // launch. Each step is logged, so a screenshot says how far it got.
-                    const step = (text) =>
-                      setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} ${text}`]);
-                    const stillHere = () => document.visibilityState === 'visible';
-
-                    // The explicit intent first: if nothing answers it, the page stays put
-                    // and the next step can run. The link form is opened in its own tab,
-                    // because when App Links do not intercept it the browser shows an error
-                    // page, and that must not be the tab he is standing on.
-                    step('firing intent (ar_only)');
-                    window.location.href = sceneViewerIntent(glb, window.location.href);
-                    window.setTimeout(() => {
-                      if (!stillHere()) return;
-                      step('intent did not open; opening scene-viewer link in a new tab');
-                      window.open(sceneViewerUrl(glb), '_blank', 'noopener');
-                      window.setTimeout(() => {
-                        if (!stillHere()) return;
-                        const v = viewerRef.current;
-                        if (v && typeof v.activateAR === 'function' && v.canActivateAR) {
-                          step('link did not take; trying activateAR');
-                          v.activateAR();
-                          // If the camera did not open, the page is still on screen. Say so
-                          // in words: a button that silently does nothing is the worst result.
-                          window.setTimeout(() => {
-                            if (stillHere()) {
-                              step('activateAR did not open the camera');
-                              setArStatus('failed');
-                            }
-                          }, 2000);
-                        } else {
-                          step('no AR path left on this device');
-                          setArStatus('failed');
-                        }
-                      }, 2500);
-                    }, 2500);
-                    return;
-                  }
                   if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
                     viewer.activateAR();
                     return;
