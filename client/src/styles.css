@@ -947,8 +947,10 @@ input[type='file']::file-selector-button {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  min-width: 0;
-  flex: 1;
+  /* The actions on the right can be wide (quota text, several buttons); without a floor
+     the title column collapses to nothing and every word wraps on its own line. */
+  flex: 1 1 240px;
+  min-width: 220px;
 }
 
 .seller-title {
