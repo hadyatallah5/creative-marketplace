@@ -27,7 +27,13 @@ const MODELS = (process.env.VISION_MODELS || '')
   .map((s) => s.trim())
   .filter(Boolean);
 const MODEL_LIST = MODELS.length ? MODELS : DEFAULT_MODELS;
-const ATTEMPTS = Math.max(1, Number(process.env.VISION_ATTEMPTS || 4));
+// A real user is waiting on this, so a refused call is not the end of the job: the
+// free pool refuses in bursts and recovers within seconds to minutes. The job keeps
+// retrying with a growing pause, inside a budget, and only gives up when the budget
+// is spent. MAX_ATTEMPTS bounds how much of the account's daily free allowance one
+// product can consume.
+const BUDGET_MS = Number(process.env.VISION_BUDGET_MS || 12 * 60 * 1000);
+const MAX_ATTEMPTS = Math.max(1, Number(process.env.VISION_ATTEMPTS || 10));
 const CALL_TIMEOUT_MS = Number(process.env.VISION_TIMEOUT_MS || 60000);
 
 export const PARTS_PROMPT = `You are looking at a photo of one piece of furniture. Describe it as a placed-parts list so a program can build a 3D model from your description alone.
@@ -131,18 +137,32 @@ export async function describeProduct({ imagePath }) {
   const dataUrl = `data:${mime};base64,${bytes.toString('base64')}`;
 
   const failures = [];
-  for (let pass = 0; pass < ATTEMPTS; pass += 1) {
-    for (const model of MODEL_LIST) {
-      const out = await callModel({ model, dataUrl, apiKey });
-      if (out.ok) {
-        return { parts: out.doc, model: out.model, attempts: failures };
-      }
-      failures.push({ model, error: out.error });
-      console.warn(`[vision-parts] ${model} failed: ${out.error}`);
+  const started = Date.now();
+  let attempt = 0;
+  let wait = 5000;
+
+  while (attempt < MAX_ATTEMPTS && Date.now() - started < BUDGET_MS) {
+    const model = MODEL_LIST[attempt % MODEL_LIST.length];
+    attempt += 1;
+    const out = await callModel({ model, dataUrl, apiKey });
+    if (out.ok) {
+      return { parts: out.doc, model: out.model, attempts: failures };
     }
-    if (pass < ATTEMPTS - 1) await new Promise((r) => setTimeout(r, 4000 + pass * 4000));
+    failures.push({ model, error: out.error });
+    console.warn(
+      `[vision-parts] attempt ${attempt}/${MAX_ATTEMPTS} on ${model} failed after ` +
+        `${Math.round((Date.now() - started) / 1000)}s: ${out.error}`
+    );
+
+    const remaining = BUDGET_MS - (Date.now() - started);
+    if (attempt >= MAX_ATTEMPTS || remaining <= wait) break;
+    await new Promise((r) => setTimeout(r, wait));
+    wait = Math.min(90000, Math.round(wait * 1.8));
   }
 
+  const spent = Math.round((Date.now() - started) / 1000);
   const last = failures.slice(-3).map((f) => `${f.model}: ${f.error}`).join(' | ');
-  throw new Error(`no free vision model returned a parts list after ${failures.length} attempts (${last})`);
+  throw new Error(
+    `no free vision model returned a parts list after ${failures.length} attempts over ${spent}s (${last})`
+  );
 }
