@@ -211,14 +211,29 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // thumbnail strip around the product, and the vision model does better without them.
  // Fail-safe: on any doubt this hands back the original file.
  const prep = await preparePhoto(imagePath, tempDir);
- if (prep.prepared) {
- console.log(
- `[photo-prep] cropped to ${prep.detail.crop.width}x${prep.detail.crop.height} from ` +
+ const prepSteps = [];
+ if (prep.detail && prep.detail.crop) {
+ prepSteps.push(
+ `cropped to ${prep.detail.crop.width}x${prep.detail.crop.height} from ` +
  `${prep.detail.crop.from.width}x${prep.detail.crop.from.height} in ${prep.detail.ms}ms`
  );
- } else {
- console.log(`[photo-prep] left the photo alone: ${prep.detail.reason}`);
  }
+ if (prep.cutout) {
+ if (prep.cutout.applied) {
+ const st = prep.cutout.stats || {};
+ prepSteps.push(
+ `background flattened to white in ${prep.cutout.ms}ms (kept ${Math.round((st.kept || 0) * 100)}%, ` +
+ `border ${Math.round((st.borderUniformity || 0) * 100)}%, rss ${st.rssBeforeMb}->${st.peakRssMb}MB)`
+ );
+ } else {
+ prepSteps.push(`background left alone: ${prep.cutout.reason}`);
+ }
+ }
+ console.log(
+ prepSteps.length
+ ? `[photo-prep] ${prepSteps.join('; ')}`
+ : `[photo-prep] left the photo alone: ${(prep.detail && prep.detail.reason) || 'nothing to do'}`
+ );
 
  if (PROVIDER === 'parts') {
  // No Space is involved, so nothing is connected and nothing is polled.
