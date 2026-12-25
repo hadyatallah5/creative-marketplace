@@ -78,6 +78,7 @@ export async function buildModelFromParts({ productId, parts }) {
     // Wear the photo: the parts give the planes, the seller's own photo gives the colour.
     // A box model alone never looks like a mesh chair; the same boxes wearing the photo do.
     try {
+      if ((process.env.MODEL_PHOTO_PROJECT || 'off').toLowerCase() === 'off') throw new Error('photo projection off');
       const product = await Product.findById(productId).select('imageUrl').lean();
       const filename = product?.imageUrl ? path.basename(product.imageUrl) : null;
       if (filename) {

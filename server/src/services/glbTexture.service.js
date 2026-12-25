@@ -743,6 +743,113 @@ export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
   return buildGlb(json, binOut);
 }
 
+
+/**
+ * Give every vertex the photo's own colour.
+ *
+ * Textures have not rendered in this viewer, but vertex colours do: the whole parts
+ * pipeline is built on them, and a material with COLOR_0 needs no image, no UV set and no
+ * sampler to survive a loader. So the photo is sampled straight onto the geometry: each
+ * vertex takes the pixel its projected position lands on, and the material keeps its
+ * metallic/roughness so chrome still reads as chrome.
+ *
+ * @param {Buffer} glbBuffer
+ * @param {{width:number,height:number,channels:number,data:Buffer}} pixels
+ * @param {{bounds?:{u0:number,v0:number,u1:number,v1:number}}} [options]
+ */
+export function colorVerticesFromPhoto(glbBuffer, pixels, options = {}) {
+  const bounds = options.bounds || { u0: 0, v0: 0, u1: 1, v1: 1 };
+  const { json, bin } = parseGlb(glbBuffer);
+  if (!pixels || !pixels.data || !pixels.width || !pixels.height) return glbBuffer;
+  if (!Array.isArray(json.meshes) || json.meshes.length === 0) return glbBuffer;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const mesh of json.meshes) {
+    for (const primitive of mesh.primitives || []) {
+      if (primitive.attributes?.POSITION === undefined) continue;
+      const pos = readAccessor(json, bin, primitive.attributes.POSITION);
+      for (let i = 0; i < pos.count; i += 1) {
+        const x = pos.values[i * 3];
+        const y = pos.values[i * 3 + 1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return glbBuffer;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+
+  const chunks = [bin];
+  let cursor = bin.length;
+  const addView = (buf) => {
+    const need = (4 - (cursor % 4)) % 4;
+    if (need) {
+      chunks.push(Buffer.alloc(need, 0));
+      cursor += need;
+    }
+    json.bufferViews = json.bufferViews || [];
+    json.bufferViews.push({ buffer: 0, byteOffset: cursor, byteLength: buf.length });
+    chunks.push(buf);
+    cursor += buf.length;
+    return json.bufferViews.length - 1;
+  };
+
+  // The photo is sRGB; glTF vertex colours are linear.
+  const toLinear = (c) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const px = (u, v) => {
+    const x = Math.min(pixels.width - 1, Math.max(0, Math.round(u * (pixels.width - 1))));
+    const y = Math.min(pixels.height - 1, Math.max(0, Math.round(v * (pixels.height - 1))));
+    const i = (y * pixels.width + x) * pixels.channels;
+    return [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];
+  };
+
+  let coloured = 0;
+  for (const mesh of json.meshes) {
+    for (const primitive of mesh.primitives || []) {
+      if (primitive.attributes?.POSITION === undefined) continue;
+      const pos = readAccessor(json, bin, primitive.attributes.POSITION);
+      const values = new Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i += 1) {
+        const u = bounds.u0 + ((pos.values[i * 3] - minX) / spanX) * (bounds.u1 - bounds.u0);
+        const v = bounds.v0 + (1 - (pos.values[i * 3 + 1] - minY) / spanY) * (bounds.v1 - bounds.v0);
+        const [r, g, b] = px(u, v);
+        values[i * 3] = toLinear(r);
+        values[i * 3 + 1] = toLinear(g);
+        values[i * 3 + 2] = toLinear(b);
+      }
+      const buf = Buffer.alloc(values.length * 4);
+      values.forEach((n, i) => buf.writeFloatLE(n, i * 4));
+      const view = addView(buf);
+      json.accessors = json.accessors || [];
+      json.accessors.push({ bufferView: view, componentType: 5126, count: pos.count, type: 'VEC3' });
+      primitive.attributes = { ...primitive.attributes, COLOR_0: json.accessors.length - 1 };
+      coloured += 1;
+    }
+  }
+  if (!coloured) return glbBuffer;
+
+  // The material must let the vertex colour through: white base colour, no texture.
+  for (const material of json.materials || []) {
+    material.pbrMetallicRoughness = material.pbrMetallicRoughness || {};
+    material.pbrMetallicRoughness.baseColorFactor = [1, 1, 1, 1];
+    delete material.pbrMetallicRoughness.baseColorTexture;
+  }
+
+  const binOut = Buffer.concat(chunks);
+  json.buffers = json.buffers || [{ byteLength: 0 }];
+  json.buffers[0].byteLength = binOut.length;
+  return buildGlb(json, binOut);
+}
+
 export function isDracoCompressed(glbBuffer) {
   try {
     const { json } = parseGlb(glbBuffer);

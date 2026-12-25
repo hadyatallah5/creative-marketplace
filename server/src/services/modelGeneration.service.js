@@ -270,6 +270,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // shows real colour; there are no vertex colours to bake. Then the photo goes on the
  // front faces, which is what makes a box model read as the actual product.
  try {
+ if ((process.env.MODEL_PHOTO_PROJECT || 'off').toLowerCase() === 'off') throw new Error('photo projection off');
  const photo = await fs.readFile(prep.path);
  const bounds = await photoObjectBounds(prep.path);
  const projected = projectPhotoOntoParts(rawGlb, photo, { mimeType: 'image/jpeg', bounds });

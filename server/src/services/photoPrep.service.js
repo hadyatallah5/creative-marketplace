@@ -406,6 +406,24 @@ export async function photoObjectBounds(input) {
 }
 
 /**
+ * The photo as raw pixels, for sampling colours onto a model.
+ * @returns {Promise<{width:number,height:number,channels:number,data:Buffer}|null>}
+ */
+export async function photoPixels(input, maxSide = 1024) {
+  try {
+    const { data, info } = await sharp(input, { failOn: 'none' })
+      .rotate()
+      .resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true })
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return { width: info.width, height: info.height, channels: info.channels, data };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The step the vision build calls: prepare the photo, and hand back the original on any
  * failure or when preprocessing is switched off (PHOTO_PREP=off).
  *
