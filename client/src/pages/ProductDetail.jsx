@@ -29,6 +29,12 @@ export default function ProductDetail() {
   // activateAR() on the viewer. Toggling the preview and leaving the real button inside
   // the viewer is how a capable phone ends up with a button that appears to do nothing.
   const [arStatus, setArStatus] = useState(null);
+  // ?diag=1 shows what this device actually reports about AR. It is never on for a buyer:
+  // it exists so one screenshot from a phone that will not launch AR can settle the cause.
+  const diag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
+  const [arLog, setArLog] = useState([]);
+  const [arError, setArError] = useState(null);
+  const [xrSupport, setXrSupport] = useState('checking');
 
   useEffect(() => {
     if (!product?.modelUrl) return undefined;
@@ -42,6 +48,7 @@ export default function ProductDetail() {
     };
     const onStatus = (event) => {
       setArStatus(event.detail.status);
+      setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} ${event.detail.status}`]);
       if (event.detail.status === 'failed') setArAvailable(false);
     };
     viewer.addEventListener('load', check);
@@ -54,6 +61,22 @@ export default function ProductDetail() {
     };
   }, [product?.id, product?.modelUrl]);
 
+
+  useEffect(() => {
+    if (!diag) return undefined;
+    let alive = true;
+    if (!navigator.xr) {
+      setXrSupport('navigator.xr absent');
+      return undefined;
+    }
+    navigator.xr
+      .isSessionSupported('immersive-ar')
+      .then((ok) => alive && setXrSupport(`immersive-ar: ${ok}`))
+      .catch((err) => alive && setXrSupport(`immersive-ar threw ${err.message}`));
+    return () => {
+      alive = false;
+    };
+  }, [diag]);
 
   useEffect(() => {
     api(`/products/${id}`, { auth: false })
@@ -119,11 +142,17 @@ export default function ProductDetail() {
                 // part of the user's gesture, and mounting the viewer earlier does not
                 // change that.
                 const viewer = viewerRef.current;
-                if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
-                  viewer.activateAR();
-                  return;
+                try {
+                  if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
+                    viewer.activateAR();
+                    return;
+                  }
+                  setArStatus('failed');
+                  setArError('activateAR not callable or canActivateAR false');
+                } catch (err) {
+                  setArStatus('failed');
+                  setArError(String(err && err.message ? err.message : err));
                 }
-                setArStatus('failed');
               }}
               disabled={!ready}
               title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
@@ -164,6 +193,24 @@ export default function ProductDetail() {
                   </button>
                 </model-viewer>
               </div>
+              {diag && (
+                <pre className="ar-diag">
+{[
+  `model-viewer: ${window.customElements && customElements.get('model-viewer') ? 'registered' : 'not registered'}`,
+  `user agent: ${navigator.userAgent}`,
+  `navigator.xr: ${navigator.xr ? 'present' : 'absent'}`,
+  `xr ${xrSupport}`,
+  `canActivateAR: ${String(arAvailable)}`,
+  `ar-modes: ${viewerRef.current ? viewerRef.current.getAttribute('ar-modes') : 'n/a'}`,
+  `loaded: ${String(modelLoaded)}`,
+  `status: ${arStatus || 'none yet'}`,
+  `error: ${arError || 'none'}`,
+  `log: ${arLog.length ? arLog.join(' | ') : 'nothing yet'}`,
+  `scene viewer intent the page would fire:`,
+  `intent://arvr.google.com/scene-viewer/1.0?file=${encodeURIComponent(glb || '')}&mode=ar_preferred#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;end;`,
+].join('\n')}
+                </pre>
+              )}
               {arAvailable === false || arStatus === 'failed' ? (
                 <p className="ar-unavailable">
                   This phone cannot open AR yet. Android needs{' '}
