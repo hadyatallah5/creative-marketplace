@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * The product over the live camera, without ARCore.
@@ -6,19 +6,33 @@ import { useEffect, useRef, useState } from 'react';
  * Android phones that are not ARCore-supported report WebXR and canActivateAR as available
  * and then never start a session, which reads as a dead button. This path does not ask the
  * system for AR at all: it opens the rear camera in the page and draws the same GLB over the
- * video, with the phone's orientation turning the model so it feels anchored when he moves.
- * It is a presentation layer: the model, its colours and its materials are the ones already
- * proven in the viewer.
+ * video. It is a presentation layer, not tracking.
  *
- * If the camera cannot be opened, it says so and hands control back, so the page always has
- * something to show.
+ * Everything here drives the camera-orbit attribute directly instead of trusting the
+ * viewer's defaults inside an overlay: one finger drags to rotate, two fingers pinch to
+ * size, the phone's orientation turns the model, and there are on-screen buttons for all of
+ * it so a live demo survives a sensor that never fires or a touch that never lands.
  */
+const MIN_RADIUS = 60;
+const MAX_RADIUS = 240;
+
 export default function CameraView({ src, poster, name, onClose, onUnavailable }) {
   const videoRef = useRef(null);
   const viewerRef = useRef(null);
   const [status, setStatus] = useState('starting');
-  const radiusRef = useRef(105);
-  const orbitRef = useRef({ yaw: 35, pitch: 78 });
+  const [sensor, setSensor] = useState('no events yet');
+  const [orbitLabel, setOrbitLabel] = useState('35° 78° 105%');
+
+  const yaw = useRef(35);
+  const pitch = useRef(78);
+  const radius = useRef(105);
+
+  const apply = useCallback(() => {
+    const viewer = viewerRef.current;
+    const value = `${yaw.current.toFixed(1)}deg ${pitch.current.toFixed(1)}deg ${radius.current.toFixed(1)}%`;
+    if (viewer) viewer.setAttribute('camera-orbit', value);
+    setOrbitLabel(value.replace('deg', '°').replace('deg', '°'));
+  }, []);
 
   // Camera
   useEffect(() => {
@@ -53,55 +67,106 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     };
   }, [onUnavailable]);
 
-  // Orientation turns the model; the phone becomes the tripod.
+  // Orientation: relative to where the view opened, so the model holds its place.
   useEffect(() => {
+    let base = null;
+    let seen = 0;
     function onOrient(event) {
-      const viewer = viewerRef.current;
-      if (!viewer) return;
-      const alpha = typeof event.alpha === 'number' ? event.alpha : 0;
-      const beta = typeof event.beta === 'number' ? event.beta : 70;
-      // alpha turns the model with the phone; beta tilts the camera down as it is raised.
-      orbitRef.current.yaw = 35 + alpha;
-      orbitRef.current.pitch = Math.max(45, Math.min(95, 78 - (beta - 70) * 0.4));
-      viewer.setAttribute('camera-orbit', `${orbitRef.current.yaw}deg ${orbitRef.current.pitch}deg ${radiusRef.current}%`);
+      const alpha = event.alpha;
+      const beta = event.beta;
+      seen += 1;
+      if (alpha === null || alpha === undefined) {
+        setSensor(`events ${seen}, alpha null`);
+        return;
+      }
+      const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
+      if (base === null) {
+        base = { alpha, beta: beta ?? 0 };
+        setSensor(`events ${seen}, base set (alpha ${alpha.toFixed(0)})`);
+        return;
+      }
+      let delta = alpha - base.alpha;
+      // alpha wraps at 360: take the short way round.
+      if (delta > 180) delta -= 360;
+      if (delta < -180) delta += 360;
+      yaw.current = 35 - delta - screenAngle;
+      if (beta !== null && beta !== undefined) {
+        pitch.current = Math.max(45, Math.min(95, 78 - ((beta - base.beta) * 0.5)));
+      }
+      setSensor(`events ${seen}, alpha ${alpha.toFixed(0)} beta ${beta === null || beta === undefined ? 'null' : beta.toFixed(0)}`);
+      apply();
     }
+    window.addEventListener('deviceorientationabsolute', onOrient, true);
     window.addEventListener('deviceorientation', onOrient, true);
-    return () => window.removeEventListener('deviceorientation', onOrient, true);
-  }, []);
-
-  // Pinch to size it, so it can be made chair-sized on a table.
-  useEffect(() => {
-    const viewer = viewerRef.current;
-    if (!viewer) return undefined;
-    let start = 0;
-    let startRadius = 105;
-    function distance(touches) {
-      const [a, b] = touches;
-      return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    // iOS gates the sensor behind a permission prompt; Android does not need one.
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().catch(() => {});
     }
-    function onStart(event) {
-      if (event.touches.length !== 2) return;
-      start = distance(event.touches);
-      startRadius = radiusRef.current;
-    }
-    function onMove(event) {
-      if (event.touches.length !== 2 || !start) return;
-      const scale = start / distance(event.touches);
-      radiusRef.current = Math.max(60, Math.min(220, startRadius * scale));
-      viewer.setAttribute('camera-orbit', `${orbitRef.current.yaw}deg ${orbitRef.current.pitch}deg ${radiusRef.current}%`);
-    }
-    function onEnd() {
-      start = 0;
-    }
-    viewer.addEventListener('touchstart', onStart, { passive: true });
-    viewer.addEventListener('touchmove', onMove, { passive: true });
-    viewer.addEventListener('touchend', onEnd, { passive: true });
     return () => {
-      viewer.removeEventListener('touchstart', onStart);
-      viewer.removeEventListener('touchmove', onMove);
-      viewer.removeEventListener('touchend', onEnd);
+      window.removeEventListener('deviceorientationabsolute', onOrient, true);
+      window.removeEventListener('deviceorientation', onOrient, true);
     };
-  }, []);
+  }, [apply]);
+
+  // Touch and mouse: one pointer rotates, two pointers pinch.
+  useEffect(() => {
+    const surface = viewerRef.current;
+    if (!surface) return undefined;
+    const pointers = new Map();
+    let startDistance = 0;
+    let startRadius = radius.current;
+    let last = null;
+
+    const distance = () => {
+      const [a, b] = [...pointers.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    function down(event) {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size === 2) {
+        startDistance = distance();
+        startRadius = radius.current;
+      }
+      last = { x: event.clientX, y: event.clientY };
+    }
+    function move(event) {
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size >= 2 && startDistance > 0) {
+        radius.current = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, (startRadius * startDistance) / distance()));
+        apply();
+        return;
+      }
+      if (!last) return;
+      yaw.current -= (event.clientX - last.x) * 0.4;
+      pitch.current = Math.max(45, Math.min(95, pitch.current - (event.clientY - last.y) * 0.3));
+      last = { x: event.clientX, y: event.clientY };
+      apply();
+    }
+    function up(event) {
+      pointers.delete(event.pointerId);
+      if (pointers.size < 2) startDistance = 0;
+      last = pointers.size ? [...pointers.values()][0] : null;
+    }
+    surface.addEventListener('pointerdown', down);
+    surface.addEventListener('pointermove', move);
+    surface.addEventListener('pointerup', up);
+    surface.addEventListener('pointercancel', up);
+    surface.addEventListener('pointerleave', up);
+    return () => {
+      surface.removeEventListener('pointerdown', down);
+      surface.removeEventListener('pointermove', move);
+      surface.removeEventListener('pointerup', up);
+      surface.removeEventListener('pointercancel', up);
+      surface.removeEventListener('pointerleave', up);
+    };
+  }, [apply]);
+
+  const nudge = (dyaw = 0, dradius = 0) => {
+    yaw.current += dyaw;
+    radius.current = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius.current + dradius));
+    apply();
+  };
 
   return (
     <div className="cam-view">
@@ -116,21 +181,38 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         src={src}
         poster={poster}
         alt={name}
-        camera-controls
         environment-image="neutral"
         exposure="1.05"
         shadow-intensity="0.5"
         shadow-softness="0.9"
-        camera-orbit={`35deg 78deg 105%`}
-        style={{ background: 'transparent', width: '100%', height: '100%' }}
+        camera-orbit="35deg 78deg 105%"
+        interaction-prompt="none"
+        style={{ background: 'transparent', width: '100%', height: '100%', touchAction: 'none' }}
       />
+      <div className="cam-controls">
+        <button type="button" className="cam-ctl" aria-label="rotate left" onClick={() => nudge(20)}>
+          ↺
+        </button>
+        <button type="button" className="cam-ctl" aria-label="smaller" onClick={() => nudge(0, 20)}>
+          −
+        </button>
+        <button type="button" className="cam-ctl" aria-label="bigger" onClick={() => nudge(0, -20)}>
+          +
+        </button>
+        <button type="button" className="cam-ctl" aria-label="rotate right" onClick={() => nudge(-20)}>
+          ↻
+        </button>
+      </div>
       <div className="cam-bar">
         <span className="cam-hint" dir="rtl" lang="ar">
-          حرّك الموبايل والمنتج هيفضل ثابت في مكانه
+          اسحب بإصبع للف، وبإصبعين للتحجيم
         </span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
           إغلاق
         </button>
+      </div>
+      <div className="cam-diag" dir="ltr">
+        {orbitLabel} · {sensor} · camera {status}
       </div>
     </div>
   );

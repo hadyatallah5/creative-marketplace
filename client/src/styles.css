@@ -1452,3 +1452,38 @@ input[type='file']::file-selector-button {
   padding: 10px 12px;
   font-size: 0.85rem;
 }
+
+/* Always-visible controls: the demo has to work even if the sensor or touch does not. */
+.cam-controls {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 3;
+}
+.cam-ctl {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(17, 24, 39, 0.62);
+  color: #fff;
+  font-size: 1.2rem;
+  line-height: 1;
+  backdrop-filter: blur(4px);
+}
+.cam-diag {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 3;
+  font-size: 0.62rem;
+  color: rgba(255, 255, 255, 0.8);
+  background: rgba(17, 24, 39, 0.5);
+  border-radius: 8px;
+  padding: 4px 8px;
+  max-width: 60%;
+}
