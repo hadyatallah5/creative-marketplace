@@ -9,6 +9,7 @@ const STATUS_LABEL = {
   failed: '3D model unavailable',
   deferred: '3D model coming soon',
   waiting: '3D model coming soon',
+  needs_parts: '3D model not built yet',
 };
 
 export default function ProductDetail() {

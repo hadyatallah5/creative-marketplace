@@ -353,24 +353,26 @@ async function generateWithPartsVision({ imagePath, productId, tempDir, maxAttem
 const CLAIM_STALE_MS = Number(process.env.MODEL_CLAIM_STALE_MS || 90 * 1000);
 const HEARTBEAT_MS = Number(process.env.MODEL_HEARTBEAT_MS || 30 * 1000);
 
-// How a build waits for a congested free pool instead of spending the day's allowance on
-// it: two attempts when the seller asks, then one attempt every dozen minutes for a
-// couple of hours, then tomorrow. Ten attempts inside twelve minutes was the wrong shape.
-const FIRST_ATTEMPTS = Math.max(1, Number(process.env.VISION_FIRST_ATTEMPTS || 2));
-const WAIT_INTERVAL_MS = Math.max(60 * 1000, Number(process.env.MODEL_WAIT_INTERVAL_MS || 12 * 60 * 1000));
-const WAIT_WINDOW_MS = Math.max(WAIT_INTERVAL_MS, Number(process.env.MODEL_WAIT_WINDOW_MS || 2 * 60 * 60 * 1000));
+// One quick attempt, then a human. Waiting on a congested free pool is not something a
+// seller standing in front of their committee can do: a single round capped at 25s either
+// answers, or the product goes straight to 'needs_parts' where the parts JSON finishes it
+// in a second. The old shape (two attempts, then one every twelve minutes for two hours)
+// is kept only as a background nicety for products already parked in 'waiting'.
+const FIRST_ATTEMPTS = Math.max(1, Number(process.env.VISION_FIRST_ATTEMPTS || 1));
 
 export const DEFERRED_MESSAGE =
   'The free model pool is used up for today, so this build was not started. Try again tomorrow.';
 
-export const WAITING_MESSAGE =
-  'The free model pool is refusing requests right now. This product is waiting its turn and will try again by itself, one attempt at a time.';
+// What the seller reads when the pool refused. It names the thing that finishes the job
+// instead of promising a wait: paste a description, or ask for another try.
+export const NEEDS_PARTS_MESSAGE =
+  'The free model pool refused this build. Paste a parts description (or retry) and the model is built in a second.';
 
 /** Statuses a fresh job may take over. A ready model is only rebuilt when asked for. */
 function claimableStatuses(allowReady) {
   return allowReady
-    ? ['pending', 'failed', 'deferred', 'waiting', 'ready']
-    : ['pending', 'failed', 'deferred', 'waiting'];
+    ? ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'ready']
+    : ['pending', 'failed', 'deferred', 'waiting', 'needs_parts'];
 }
 
 /**
@@ -492,42 +494,28 @@ async function runGeneration(productId, claimId, { maxAttempts = FIRST_ATTEMPTS 
     console.log(`[model-generation] product ${productId} ready: ${result.modelUrl}`);
   } catch (err) {
     const message = String(err.message || err).slice(0, MAX_ERROR_LENGTH);
-    const now = Date.now();
+
 
     if (err?.name === 'QuotaExhaustedError') {
       // Our own daily allowance is gone. There is nothing to wait for today.
       await finish({ modelStatus: 'deferred', modelError: message }, { countAttempt: false });
       console.warn(`[model-generation] product ${productId} deferred: ${message}`);
     } else if (err?.name === 'PoolRefusedError') {
-      // The pool refused without answering once. Wait for a better minute instead of
-      // spending the allowance on a burst: one attempt every few minutes, then tomorrow.
-      const existing = await Product.findById(productId).select('modelWaitUntil').lean();
-      const waitUntil =
-        existing?.modelWaitUntil && new Date(existing.modelWaitUntil).getTime() > now
-          ? new Date(existing.modelWaitUntil)
-          : new Date(now + WAIT_WINDOW_MS);
-
-      if (now < waitUntil.getTime()) {
-        const nextAttemptAt = new Date(now + WAIT_INTERVAL_MS);
-        await finish({
-          modelStatus: 'waiting',
-          modelError: WAITING_MESSAGE.slice(0, MAX_ERROR_LENGTH),
-          modelNextAttemptAt: nextAttemptAt,
-          modelWaitUntil: waitUntil,
-        });
-        console.warn(
-          `[model-generation] product ${productId} waiting: pool refused ${err.attempts || 1} attempt(s); ` +
-            `next single attempt at ${nextAttemptAt.toISOString()}, giving up at ${waitUntil.toISOString()}`
-        );
-      } else {
-        await finish({
-          modelStatus: 'deferred',
-          modelError: DEFERRED_MESSAGE.slice(0, MAX_ERROR_LENGTH),
+      // The pool refused its one round. Do not park the seller in a queue: say plainly that
+      // a description is needed, and let the manual path (or Retry) finish it now.
+      await finish(
+        {
+          modelStatus: 'needs_parts',
+          modelError: NEEDS_PARTS_MESSAGE.slice(0, MAX_ERROR_LENGTH),
           modelNextAttemptAt: null,
           modelWaitUntil: null,
-        });
-        console.warn(`[model-generation] product ${productId} deferred: waiting window over (${message})`);
-      }
+        },
+        { countAttempt: false }
+      );
+      console.warn(
+        `[model-generation] product ${productId} needs_parts: pool refused its one round ` +
+          `(${err.attempts || 1} attempt(s)); a parts JSON finishes it`
+      );
     } else {
       await finish({ modelStatus: 'failed', modelError: message });
       console.warn(`[model-generation] product ${productId} failed: ${message}`);

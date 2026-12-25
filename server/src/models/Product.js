@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed', 'deferred', 'waiting'];
+export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed', 'deferred', 'waiting', 'needs_parts'];
 
 const productSchema = new mongoose.Schema(
   {

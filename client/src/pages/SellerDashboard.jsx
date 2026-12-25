@@ -20,6 +20,7 @@ const STATUS_TEXT = {
   deferred: 'waiting for tomorrow',
   // The pool is refusing right now; the product retries itself one attempt at a time.
   waiting: 'waiting for the model pool',
+  needs_parts: 'needs a description (paste parts JSON or retry)',
 };
 
 
