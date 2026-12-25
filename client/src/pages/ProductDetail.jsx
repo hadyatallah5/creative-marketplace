@@ -240,7 +240,6 @@ export default function ProductDetail() {
               {diag && (
                 <pre className="ar-diag">
 {[
-  `build: ${AR_BUILD}`,
   `model-viewer: ${window.customElements && customElements.get('model-viewer') ? 'registered' : 'not registered'}`,
   `user agent: ${navigator.userAgent}`,
   `navigator.xr: ${navigator.xr ? 'present' : 'absent'}`,

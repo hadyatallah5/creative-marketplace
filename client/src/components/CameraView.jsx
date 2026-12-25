@@ -198,6 +198,8 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         shadow-intensity="0.5"
         shadow-softness="0.9"
         camera-orbit="35deg 78deg 105%"
+        min-camera-orbit="auto auto 25%"
+        max-camera-orbit="auto auto 400%"
         interaction-prompt="none"
         style={{ background: 'transparent', width: '100%', height: '100%', touchAction: 'none' }}
       />
