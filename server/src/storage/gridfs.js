@@ -9,6 +9,7 @@
  * (`/uploads/<filename>`), so the frontend and the stored product fields are unchanged.
  */
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { GridFSBucket } from 'mongodb';
 
@@ -65,6 +66,33 @@ export async function deleteOlderRevisions(filename, keepId) {
     if (keepId && String(file._id) === String(keepId)) continue;
     await getBucket().delete(file._id).catch(() => {});
   }
+}
+
+/**
+ * Save a 3D model under a name that changes with its content.
+ *
+ * A model used to be replaced in place under `<productId>.glb`. Every rebuild therefore
+ * served the same URL, and a browser - or a phone that had already loaded it - could keep
+ * showing the previous model after a rebuild. A short content hash makes each build its own
+ * file, so a stale copy cannot survive, and the older files are dropped afterwards.
+ *
+ * @returns {Promise<{filename: string, hash: string}>}
+ */
+export async function saveModelVersioned(buffer, { productId, contentType = 'model/gltf-binary' } = {}) {
+  const hash = createHash('sha256').update(buffer).digest('hex').slice(0, 10);
+  const filename = `${productId}-${hash}.glb`;
+  await saveBuffer(buffer, { filename, contentType });
+
+  // Drop this product's previous models: both the older hashed names and the legacy
+  // unversioned one.
+  const keep = new Set([filename]);
+  const pattern = new RegExp(`^${productId}(-[0-9a-f]{6,})?\\.glb$`);
+  const cursor = getBucket().find({ filename: pattern });
+  for await (const file of cursor) {
+    if (keep.has(file.filename)) continue;
+    await getBucket().delete(file._id).catch(() => {});
+  }
+  return { filename, hash };
 }
 
 /** Remove every revision stored under this filename (used when a model is replaced). */

@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Product from '../models/Product.js';
-import { saveBuffer, deleteByName } from '../storage/gridfs.js';
+import { saveModelVersioned } from '../storage/gridfs.js';
 import { assembleToGlb } from './partsAssembler.js';
 import { compressGlb } from './glbCompress.service.js';
 import { projectPhotoOntoParts } from './glbTexture.service.js';
@@ -71,6 +71,7 @@ export async function buildModelFromParts({ productId, parts }) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-manual-'));
   const outPath = path.join(tempDir, `${productId}-manual.glb`);
   let manifest;
+  let modelFilename = null;
   try {
     manifest = assembleToGlb(doc, outPath);
     let glb = await fs.readFile(outPath);
@@ -100,10 +101,12 @@ export async function buildModelFromParts({ productId, parts }) {
     if (!manifest.photoProjected) {
       glb = await compressGlb(glb, { label: `manual build ${productId}` });
     }
-    const modelFilename = `${productId}.glb`;
-    await deleteByName(modelFilename);
-    await saveBuffer(glb, { filename: modelFilename, contentType: 'model/gltf-binary' });
+    // A content-hashed name: every build gets its own URL, so a phone that loaded the
+    // previous model cannot keep showing it.
+    const saved = await saveModelVersioned(glb, { productId });
+    modelFilename = saved.filename;
     manifest.bytes = glb.length;
+    manifest.modelFilename = modelFilename;
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -112,7 +115,7 @@ export async function buildModelFromParts({ productId, parts }) {
   const product = await Product.findByIdAndUpdate(
     productId,
     {
-      modelUrl: `/uploads/${productId}.glb`,
+      modelUrl: `/uploads/${modelFilename}`,
       modelUrlIos: null,
       modelStatus: 'ready',
       modelError: null,

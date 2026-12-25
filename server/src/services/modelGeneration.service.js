@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client, handle_file } from '@gradio/client';
 import Product from '../models/Product.js';
-import { saveBuffer, findFileByName, openDownloadStreamByName, deleteByName } from '../storage/gridfs.js';
+import { findFileByName, openDownloadStreamByName, saveModelVersioned } from '../storage/gridfs.js';
 import {
   bakeVertexColorsToTexture,
   ensureDisplayableMaterial,
@@ -316,12 +316,8 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  storedGlb = await compressGlb(storedGlb, { label: `product ${productId}` });
 
  // Store it in GridFS under a stable name, replacing any earlier revision.
- const modelFilename = `${productId}.glb`;
- await deleteByName(modelFilename);
- await saveBuffer(storedGlb, {
- filename: modelFilename,
- contentType: 'model/gltf-binary',
- });
+ // Content-hashed, so a rebuild is a new URL and no browser can keep the old model.
+ const { filename: modelFilename } = await saveModelVersioned(storedGlb, { productId });
 
  await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
 
