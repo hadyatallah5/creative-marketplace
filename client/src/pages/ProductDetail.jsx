@@ -37,7 +37,7 @@ function sceneViewerIntent(modelUrl, fallbackUrl) {
 
 // Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
 // came from, or two people argue about a page that no longer exists.
-const AR_BUILD = 'ar-5 link, then intent (ar_only), then activateAR';
+const AR_BUILD = 'ar-6 intent (ar_only), then link in a new tab, then activateAR';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -194,17 +194,21 @@ export default function ProductDetail() {
                       setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} ${text}`]);
                     const stillHere = () => document.visibilityState === 'visible';
 
-                    step('opening scene-viewer link');
-                    window.location.href = sceneViewerUrl(glb);
+                    // The explicit intent first: if nothing answers it, the page stays put
+                    // and the next step can run. The link form is opened in its own tab,
+                    // because when App Links do not intercept it the browser shows an error
+                    // page, and that must not be the tab he is standing on.
+                    step('firing intent (ar_only)');
+                    window.location.href = sceneViewerIntent(glb, window.location.href);
                     window.setTimeout(() => {
                       if (!stillHere()) return;
-                      step('link did not open; firing intent (ar_only)');
-                      window.location.href = sceneViewerIntent(glb, window.location.href);
+                      step('intent did not open; opening scene-viewer link in a new tab');
+                      window.open(sceneViewerUrl(glb), '_blank', 'noopener');
                       window.setTimeout(() => {
                         if (!stillHere()) return;
                         const v = viewerRef.current;
                         if (v && typeof v.activateAR === 'function' && v.canActivateAR) {
-                          step('intent did not open; trying activateAR');
+                          step('link did not take; trying activateAR');
                           v.activateAR();
                         } else {
                           step('no AR path left on this device');
@@ -278,9 +282,9 @@ export default function ProductDetail() {
   `error: ${arError || 'none'}`,
   `log: ${arLog.length ? arLog.join(' | ') : 'nothing yet'}`,
   `android: ${/android/i.test(navigator.userAgent)}`,
-  `scene-viewer link tried first:`,
+  `scene-viewer link (opened in a new tab if the intent fails):`,
   `${sceneViewerUrl(glb || '')}`,
-  `scene-viewer intent tried second:`,
+  `scene-viewer intent (fired first):`,
   `${sceneViewerIntent(glb || '', typeof window !== 'undefined' ? window.location.href : '')}`,
 ].join('\n')}
                 </pre>
