@@ -12,6 +12,21 @@ const STATUS_LABEL = {
   needs_parts: '3D model not built yet',
 };
 
+/**
+ * Google's documented Scene Viewer intent. On Android this is the reliable path: the
+ * intent hands the model to Google's own viewer, which is the app that actually draws AR.
+ * model-viewer's activateAR() is kept for iOS Quick Look, where it works.
+ */
+function sceneViewerIntent(modelUrl, fallbackUrl) {
+  const file = encodeURIComponent(modelUrl);
+  const fallback = encodeURIComponent(fallbackUrl || modelUrl);
+  return (
+    `intent://arvr.google.com/scene-viewer/1.0?file=${file}&mode=ar_preferred` +
+    `#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;` +
+    `S.browser_fallback_url=${fallback};end;`
+  );
+}
+
 export default function ProductDetail() {
   const { id } = useParams();
   const [product, setProduct] = useState(null);
@@ -142,7 +157,26 @@ export default function ProductDetail() {
                 // part of the user's gesture, and mounting the viewer earlier does not
                 // change that.
                 const viewer = viewerRef.current;
+                const android = /android/i.test(navigator.userAgent);
+                setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} tap received (${android ? 'android' : 'not android'})`]);
                 try {
+                  if (android && glb) {
+                    // Hand the model straight to Google's viewer, inside the gesture.
+                    const intent = sceneViewerIntent(glb, window.location.href);
+                    setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} firing scene-viewer intent`]);
+                    window.location.href = intent;
+                    // If the intent never leaves the page, fall back to the viewer's own
+                    // launch rather than leaving him on a page that did nothing.
+                    window.setTimeout(() => {
+                      if (document.visibilityState !== 'visible') return;
+                      const v = viewerRef.current;
+                      if (v && typeof v.activateAR === 'function' && v.canActivateAR) {
+                        setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} intent did not open; trying activateAR`]);
+                        v.activateAR();
+                      }
+                    }, 2500);
+                    return;
+                  }
                   if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
                     viewer.activateAR();
                     return;
@@ -206,8 +240,9 @@ export default function ProductDetail() {
   `status: ${arStatus || 'none yet'}`,
   `error: ${arError || 'none'}`,
   `log: ${arLog.length ? arLog.join(' | ') : 'nothing yet'}`,
-  `scene viewer intent the page would fire:`,
-  `intent://arvr.google.com/scene-viewer/1.0?file=${encodeURIComponent(glb || '')}&mode=ar_preferred#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;end;`,
+  `android: ${/android/i.test(navigator.userAgent)}`,
+  `scene viewer intent the button fires:`,
+  `${sceneViewerIntent(glb || '', typeof window !== 'undefined' ? window.location.href : '')}`,
 ].join('\n')}
                 </pre>
               )}
