@@ -124,16 +124,23 @@ export function refusalMessage(state) {
 export async function ledgerState(now = new Date()) {
   const day = dayKey(now);
   const doc = await LedgerDay.findOne({ day }).lean();
-  const budget = doc?.budget ?? DAILY_BUDGET;
+  // The same hold the reserve applies: a spent day is spent until its reset, and never
+  // less than ten the next morning.
+  const since = new Date(now.getTime() - 36 * 3600 * 1000);
+  const recent = await LedgerDay.findOne({ spent: true, spentAt: { $gte: since } }).sort({ spentAt: -1 }).lean();
+  const morning = nextMorning(now);
+  const heldUntil = recent ? new Date(Math.max(new Date(recent.resetsAt || 0).getTime(), morning.getTime())) : null;
+  const spent = Boolean(heldUntil && heldUntil.getTime() > now.getTime());
+  const budget = doc?.budget ?? recent?.budget ?? DAILY_BUDGET;
   const used = doc?.used ?? 0;
   return {
     day,
     budget,
     used,
-    remaining: Math.max(0, budget - used),
-    spent: Boolean(doc?.spent),
-    spentReason: doc?.spentReason ?? null,
-    resetsAt: doc?.resetsAt ?? nextMidnight(now),
+    remaining: spent ? 0 : Math.max(0, budget - used),
+    spent,
+    spentReason: spent ? (recent?.spentReason ?? doc?.spentReason ?? null) : null,
+    resetsAt: spent ? heldUntil : (doc?.resetsAt ?? nextMidnight(now)),
     entries: (doc?.entries ?? []).map((e) => ({
       at: e.at,
       provider: e.provider,
