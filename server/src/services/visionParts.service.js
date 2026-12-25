@@ -135,6 +135,22 @@ function activeProviders() {
       models: OPENROUTER_MODELS,
     },
   ];
+  if (process.env.HF_TOKEN) {
+    // Hugging Face is a third, independent pool. The token is already in this service's
+    // environment from the Space work, so this needs no new account, no card and no
+    // signup; it simply joins the same round as everyone else and is cancelled the moment
+    // someone else answers first.
+    list.push({
+      name: 'huggingface',
+      url: process.env.HF_VISION_URL || 'https://router.huggingface.co/v1/chat/completions',
+      apiKey: process.env.HF_TOKEN,
+      models: (process.env.HF_VISION_MODELS || 'Qwen/Qwen2.5-VL-7B-Instruct')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    });
+  }
+
   if (process.env.GROQ_API_KEY) {
     list.push({
       name: 'groq',
@@ -354,7 +370,9 @@ export async function describeProduct({ imagePath, maxAttempts = MAX_ATTEMPTS })
 
     const out = await raceModels({ candidates, dataUrl: payload.dataUrl, prompt: payload.prompt });
     if (out.ok) {
-      console.log(`[vision-parts] ${out.model} answered first; the other ${candidates.length - 1} call(s) cancelled`);
+      console.log(
+        `[vision-parts] ${out.provider}/${out.model} answered first; the other ${candidates.length - 1} call(s) cancelled`
+      );
       return { parts: out.doc, model: out.model, provider: out.provider, attempts: failures };
     }
 

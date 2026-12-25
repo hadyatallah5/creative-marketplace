@@ -288,7 +288,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  * nothing to poll, so a failure here is a failed call, not a failed queue.
  */
 async function generateWithPartsVision({ imagePath, productId, tempDir, maxAttempts }) {
- const { parts, model, attempts } = await describeProduct({ imagePath, maxAttempts });
+ const { parts, model, provider, attempts } = await describeProduct({ imagePath, maxAttempts });
  if (attempts.length) {
  console.warn(
  `[model-generation] product ${productId}: ${attempts.length} vision attempt(s) failed before ${model} answered`
@@ -297,7 +297,7 @@ async function generateWithPartsVision({ imagePath, productId, tempDir, maxAttem
  const outPath = path.join(tempDir, `${productId}-parts.glb`);
  const manifest = assembleToGlb(parts, outPath);
  console.log(
- `[model-generation] product ${productId}: ${model} described ${manifest.parts} parts ` +
+ `[model-generation] product ${productId}: ${provider}/${model} described ${manifest.parts} parts ` +
  `(${manifest.boxes} boxes, ${manifest.drawer_fronts} drawer fronts, ${manifest.pulls} pulls) -> ` +
  `${manifest.triangles} triangles${manifest.warnings.length ? `, warnings: ${manifest.warnings.join('; ')}` : ''}`
  );
