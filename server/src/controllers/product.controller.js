@@ -16,6 +16,7 @@ function toPublicJSON(product) {
     modelUrl: product.modelUrl,
     modelUrlIos: product.modelUrlIos,
     modelStatus: product.modelStatus,
+    hidden: Boolean(product.hidden),
     seller: product.seller,
     createdAt: product.createdAt,
   };
@@ -47,7 +48,10 @@ async function removeStored(url) {
 // GET /api/products - public grid
 export async function listProducts(req, res, next) {
   try {
-    const products = await Product.find().sort({ createdAt: -1 }).populate('seller', 'name');
+    // Hidden products stay in their seller's dashboard; buyers never see them.
+    const products = await Product.find({ hidden: { $ne: true } })
+      .sort({ createdAt: -1 })
+      .populate('seller', 'name');
     res.json({ products: products.map(toPublicJSON) });
   } catch (err) {
     next(err);
@@ -81,7 +85,7 @@ export async function listMyProducts(req, res, next) {
 // generation job is started and the product sits at 'pending' -> 'processing'.
 export async function createProduct(req, res, next) {
   try {
-    const { name, description, price } = req.body;
+    const { name, description, price, hidden } = req.body;
     const files = req.files || {};
     const image = files.image?.[0];
     const model = files.model?.[0];
@@ -215,6 +219,10 @@ export async function updateProduct(req, res, next) {
         return res.status(400).json({ error: 'price must be a non-negative number' });
       }
       product.price = numericPrice;
+    }
+
+    if (hidden !== undefined) {
+      product.hidden = hidden === true || hidden === 'true';
     }
 
     // Store the new file before dropping the old one, so a failed write can never

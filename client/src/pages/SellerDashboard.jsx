@@ -234,6 +234,20 @@ export default function SellerDashboard() {
     }
   }
 
+  // Hiding keeps the listing in this dashboard but takes it out of the shop, which is
+  // how a seller parks a product without deleting its photos or its 3D model.
+  async function toggleHidden(product) {
+    setError('');
+    setNotice('');
+    try {
+      await api(`/products/${product.id}`, { method: 'PATCH', body: { hidden: !product.hidden } });
+      setNotice(product.hidden ? `"${product.name}" is back in the shop` : `"${product.name}" is hidden from the shop`);
+      await loadProducts();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function deleteProduct(product) {
     const sure = window.confirm(`Delete "${product.name}"? This cannot be undone.`);
     if (!sure) return;
@@ -347,6 +361,7 @@ export default function SellerDashboard() {
                     <span className={`pill pill-${product.modelStatus}`}>
                       {STATUS_TEXT[product.modelStatus] || product.modelStatus}
                     </span>
+                    {product.hidden && <span className="pill pill-hidden">Hidden</span>}
                   </span>
                 </div>
 
@@ -379,6 +394,13 @@ export default function SellerDashboard() {
                       Regenerate 3D
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => toggleHidden(product)}
+                  >
+                    {product.hidden ? 'Show in shop' : 'Hide from shop'}
+                  </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"

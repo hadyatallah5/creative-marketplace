@@ -38,6 +38,9 @@ const productSchema = new mongoose.Schema(
     // uncompressed, which is how the boot migration finds files written before Draco.
     modelCompressedAt: { type: Date, default: null },
 
+    // Hidden listings stay in the seller's own dashboard but never appear in the shop.
+    hidden: { type: Boolean, default: false, index: true },
+
     seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   },
   { timestamps: true }

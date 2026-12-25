@@ -991,6 +991,11 @@ input[type='file']::file-selector-button {
   color: var(--warn-ink);
 }
 
+.pill-hidden {
+  background: #2b2b2b;
+  color: #f4f4f4;
+}
+
 .pill-failed {
   background: var(--bad-bg);
   color: var(--bad-ink);
