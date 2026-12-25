@@ -77,6 +77,87 @@ function subjectBounds(pixels) {
   };
 }
 
+/**
+ * Which pixels are the photo's backdrop, by flood fill from the border.
+ *
+ * A brightness test alone cannot do this job: the mesh fabric on this chair is light
+ * grey, and a "everything light is background" rule eats holes out of the backrest. Only
+ * the white that is connected to the edge of the photo is backdrop; a light panel enclosed
+ * by the product is part of the product.
+ */
+function backdropReference(pixels) {
+  const { width, height, channels, data } = pixels;
+  const corner = (x, y) => {
+    const i = (y * width + x) * channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const corners = [corner(0, 0), corner(width - 1, 0), corner(0, height - 1), corner(width - 1, height - 1)];
+  return [0, 1, 2].map((c) => corners.reduce((sum, p) => sum + p[c], 0) / corners.length);
+}
+
+function backdropMask(pixels) {
+  const { width, height, channels, data } = pixels;
+  // The backdrop is whatever colour the photo's own corners are - the cutout step flattens
+  // it to one flat colour - not "anything light". The mesh fabric on a chair is light grey
+  // too, and a brightness rule tears holes straight through the backrest.
+  const corner = (x, y) => {
+    const i = (y * width + x) * channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const corners = [corner(0, 0), corner(width - 1, 0), corner(0, height - 1), corner(width - 1, height - 1)];
+  const ref = [0, 1, 2].map((c) => corners.reduce((sum, p) => sum + p[c], 0) / corners.length);
+  const tolerance = 18;
+  const light = (i) => {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    return Math.abs(r - ref[0]) <= tolerance && Math.abs(g - ref[1]) <= tolerance && Math.abs(b - ref[2]) <= tolerance;
+  };
+  const mask = new Uint8Array(width * height);
+  const stack = [];
+  const push = (x, y) => {
+    const idx = y * width + x;
+    if (mask[idx]) return;
+    if (!light(idx * channels)) return;
+    mask[idx] = 1;
+    stack.push(idx);
+  };
+  for (let x = 0; x < width; x += 1) {
+    push(x, 0);
+    push(x, height - 1);
+  }
+  for (let y = 0; y < height; y += 1) {
+    push(0, y);
+    push(width - 1, y);
+  }
+  while (stack.length) {
+    const idx = stack.pop();
+    const x = idx % width;
+    const y = (idx - x) / width;
+    if (x > 0) push(x - 1, y);
+    if (x < width - 1) push(x + 1, y);
+    if (y > 0) push(x, y - 1);
+    if (y < height - 1) push(x, y + 1);
+  }
+  return mask;
+}
+
+/** A soft panel: upholstered, and big enough that its outline is what the eye reads. */
+function isSoftPanel(part) {
+  const finish = String(part.finish || '').toLowerCase();
+  const soft = finish === 'fabric' || finish === 'leather' || finish === 'velvet';
+  if (!soft) return false;
+  const [x0, x1] = part.box.x;
+  const [y0, y1] = part.box.y;
+  const [z0, z1] = part.box.z;
+  const front = (x1 - x0) * (y1 - y0);
+  const depth = z1 - z0;
+  // A panel is broad and thin: a backrest, a headrest, a lumbar pad. A seat pan is broad
+  // in depth rather than height, so it is not cut this way - its outline is its front edge,
+  // which a front-on photo cannot describe.
+  return front >= 300 && depth <= 12 && y1 - y0 >= 10;
+}
+
 function finishOf(word) {
   const key = String(word || '').trim().toLowerCase();
   if (Object.prototype.hasOwnProperty.call(FINISH, key)) return FINISH[key];
@@ -173,7 +254,7 @@ export function buildPhotoMesh(partsDoc, pixels, boundsIn, options = {}) {
     const b = pixels.data[i + 2];
     // The photo's backdrop is white, and a corner that lands on it would paint a white
     // patch on a dark part. Those corners keep the part's own colour instead.
-    if (fallback && Math.min(r, g, b) >= 240 && Math.max(r, g, b) - Math.min(r, g, b) <= 10) return fallback;
+    if (fallback && Math.abs(r - backdropRef[0]) <= 18 && Math.abs(g - backdropRef[1]) <= 18 && Math.abs(b - backdropRef[2]) <= 18) return fallback;
     return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
   };
 
@@ -197,6 +278,14 @@ export function buildPhotoMesh(partsDoc, pixels, boundsIn, options = {}) {
   const iw = (bounds.u1 - bounds.u0) * inset;
   const ih = (bounds.v1 - bounds.v0) * inset;
   const sample = { u0: bounds.u0 + iw, u1: bounds.u1 - iw, v0: bounds.v0 + ih, v1: bounds.v1 - ih };
+
+  const backdropRef = backdropReference(pixels);
+  const mask = backdropMask(pixels);
+  const maskAt = (u, v) => {
+    const x = Math.min(pixels.width - 1, Math.max(0, Math.round(u * (pixels.width - 1))));
+    const y = Math.min(pixels.height - 1, Math.max(0, Math.round(v * (pixels.height - 1))));
+    return mask[y * pixels.width + x] === 1;
+  };
 
   let cellCm = options.cellCm ?? 2.5;
   let last = null;
@@ -223,9 +312,13 @@ export function buildPhotoMesh(partsDoc, pixels, boundsIn, options = {}) {
         { n: [0, -1, 0], w: x[1] - x[0], h: z[1] - z[0], axis: 'y', corners: [g(x[0], y[0], z[1]), g(x[1], y[0], z[1]), g(x[1], y[0], z[0]), g(x[0], y[0], z[0])] },
       ];
 
+      const panel = isSoftPanel(part);
       for (const face of faces) {
         const area = face.w * face.h;
-        const photoFace = face.axis === 'z' && area >= minFaceArea && pixels;
+        // A soft panel is built as a relief on its viewer-facing side only: the photo's
+        // outline gives it the chair's silhouette, and its other side stays a flat panel.
+        const isFront = face.n[2] === 1;
+        const photoFace = face.axis === 'z' && area >= minFaceArea && pixels && (!panel || isFront);
         if (!photoFace) {
           if (!flat.has(key)) flat.set(key, { triangles: [], colour, roughness, metallic });
           const bucket = flat.get(key).triangles;
@@ -235,8 +328,8 @@ export function buildPhotoMesh(partsDoc, pixels, boundsIn, options = {}) {
           continue;
         }
 
-        const nx = Math.max(1, Math.min(16, Math.ceil(face.w / cellCm)));
-        const ny = Math.max(1, Math.min(16, Math.ceil(face.h / cellCm)));
+        const nx = Math.max(1, Math.min(40, Math.ceil(face.w / cellCm)));
+        const ny = Math.max(1, Math.min(40, Math.ceil(face.h / cellCm)));
         const [c0, c1, c2, c3] = face.corners;
         // Bilinear point on the face for grid coordinates (s, t) in 0..1.
         const point = (s, t) => {
@@ -253,12 +346,87 @@ export function buildPhotoMesh(partsDoc, pixels, boundsIn, options = {}) {
           return px(u, v, colour);
         };
 
+        // On a panel, a cell that lands on the backdrop is dropped: the panel then has the
+        // photo's own outline instead of a rectangle. The drop is only allowed while enough
+        // of the face survives, so a part the photo barely shows keeps its plain panel.
+        let keep = null;
+        if (panel) {
+          keep = new Uint8Array(nx * ny);
+          // The outline comes from the photo, row by row: inside each row, everything
+          // between the first and last pixel that belongs to the product is filled in. A
+          // per-cell test would punch holes wherever the product is the same tone as the
+          // backdrop - light grey mesh fabric against a white studio background - and a
+          // panel full of holes looks like torn paper.
+          const inProduct = (i, j) => {
+            const sc = (i + 0.5) / nx;
+            const tc = (j + 0.5) / ny;
+            const xw = x[0] + (x[1] - x[0]) * sc;
+            const yw = y[0] + (y[1] - y[0]) * (1 - tc);
+            const u = sample.u0 + ((xw - minX) / spanX) * (sample.u1 - sample.u0);
+            const v = sample.v0 + (1 - (yw - minY) / spanY) * (sample.v1 - sample.v0);
+            return !maskAt(u, v);
+          };
+          let kept = 0;
+          for (let j = 0; j < ny; j += 1) {
+            let lo = -1;
+            let hi = -1;
+            for (let i = 0; i < nx; i += 1) {
+              if (inProduct(i, j)) {
+                if (lo < 0) lo = i;
+                hi = i;
+              }
+            }
+            if (lo < 0) continue;
+            for (let i = lo; i <= hi; i += 1) {
+              keep[i * ny + j] = 1;
+              kept += 1;
+            }
+          }
+          if (kept < nx * ny * 0.45) keep = null;
+        }
+
+        const keptAt = (i, j) => (i < 0 || j < 0 || i >= nx || j >= ny ? 0 : keep ? keep[i * ny + j] : 1);
+        const zBack = -z[1];
+        const backPoint = (sp, tp) => {
+          const f = point(sp, tp);
+          return [f[0], f[1], zBack];
+        };
+        const backColour = colour.map((c) => c * 0.72);
+        const rimColour = colour.map((c) => c * 0.86);
+
         for (let i = 0; i < nx; i += 1) {
           for (let j = 0; j < ny; j += 1) {
+            if (!keptAt(i, j)) continue;
             const s0 = i / nx;
             const s1 = (i + 1) / nx;
             const t0 = j / ny;
             const t1 = (j + 1) / ny;
+            if (keep) {
+              // The panel's thickness: a matching cell at the back, and a wall wherever the
+              // outline stops, so the edge is a cut edge and not a sheet of paper.
+              const b00 = backPoint(s0, t0);
+              const b10 = backPoint(s1, t0);
+              const b11 = backPoint(s1, t1);
+              const b01 = backPoint(s0, t1);
+              photo.push({ pts: [b00, b11, b10], cols: [backColour, backColour, backColour], normal: [0, 0, -1] });
+              photo.push({ pts: [b00, b01, b11], cols: [backColour, backColour, backColour], normal: [0, 0, -1] });
+              triangles += 2;
+              const edge = (a, b, na, nb, n) => {
+                const ba = backPoint(a[0], a[1]);
+                const bb = backPoint(b[0], b[1]);
+                const fa = point(a[0], a[1]);
+                const fb = point(b[0], b[1]);
+                // The photo material is double sided, so one winding is enough here.
+                for (const [p, q, r2] of [[fa, fb, bb], [fa, bb, ba]]) {
+                  photo.push({ pts: [p, q, r2], cols: [rimColour, rimColour, rimColour], normal: n });
+                  triangles += 1;
+                }
+              };
+              if (!keptAt(i - 1, j)) edge([s0, t0], [s0, t1], null, null, [-1, 0, 0]);
+              if (!keptAt(i + 1, j)) edge([s1, t0], [s1, t1], null, null, [1, 0, 0]);
+              if (!keptAt(i, j - 1)) edge([s0, t0], [s1, t0], null, null, [0, -1, 0]);
+              if (!keptAt(i, j + 1)) edge([s0, t1], [s1, t1], null, null, [0, 1, 0]);
+            }
             const p00 = point(s0, t0);
             const p10 = point(s1, t0);
             const p11 = point(s1, t1);
