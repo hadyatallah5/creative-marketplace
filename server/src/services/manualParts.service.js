@@ -14,6 +14,8 @@ import Product from '../models/Product.js';
 import { saveBuffer, deleteByName } from '../storage/gridfs.js';
 import { assembleToGlb } from './partsAssembler.js';
 import { compressGlb } from './glbCompress.service.js';
+import { projectPhotoOntoParts } from './glbTexture.service.js';
+import { openDownloadStreamByName } from '../storage/gridfs.js';
 
 export class PartsValidationError extends Error {
   constructor(message) {
@@ -71,6 +73,25 @@ export async function buildModelFromParts({ productId, parts }) {
   try {
     manifest = assembleToGlb(doc, outPath);
     let glb = await fs.readFile(outPath);
+    // Wear the photo: the parts give the planes, the seller's own photo gives the colour.
+    // A box model alone never looks like a mesh chair; the same boxes wearing the photo do.
+    try {
+      const product = await Product.findById(productId).select('imageUrl').lean();
+      const filename = product?.imageUrl ? path.basename(product.imageUrl) : null;
+      if (filename) {
+        const chunks = [];
+        for await (const chunk of openDownloadStreamByName(filename)) chunks.push(chunk);
+        const photo = Buffer.concat(chunks);
+        const mimeType = /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg';
+        const projected = projectPhotoOntoParts(glb, photo, { mimeType });
+        if (projected && projected !== glb) {
+          glb = projected;
+          manifest.photoProjected = true;
+        }
+      }
+    } catch (err) {
+      console.warn(`[model-manual] product ${productId}: photo projection skipped (${err.message})`);
+    }
     glb = await compressGlb(glb, { label: `manual build ${productId}` });
     const modelFilename = `${productId}.glb`;
     await deleteByName(modelFilename);

@@ -526,6 +526,191 @@ export function hasOwnMaterials(glbBuffer) {
   }
 }
 
+
+/**
+ * Wear the product photo: project it onto the front faces of a parts model.
+ *
+ * A box model is a good carrier for a photo and a poor likeness on its own. The parts give
+ * the planes, so a straight-on planar projection along +Z puts the photo's own pixels on
+ * the surfaces a viewer sees first: the front of the seat, the back panel, the front of the
+ * base. Faces that point away keep the flat colour the assembler gave them, so the model
+ * still reads as a solid object from the side and behind instead of being wrapped in a
+ * mirrored photo.
+ *
+ * The photo is assumed to be tight-cropped to the object (photoPrep does that), so the
+ * model's own bounding box maps onto the photo's frame with a small inset.
+ */
+export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
+  const mimeType = options.mimeType || 'image/jpeg';
+  const inset = options.padding ?? 0.04;
+  const frontZ = options.frontZ ?? 0.35;
+  const { json, bin } = parseGlb(glbBuffer);
+  if (json.images?.length || json.textures?.length) return glbBuffer;
+  if (!Array.isArray(json.meshes) || json.meshes.length === 0) return glbBuffer;
+
+  // 1. The box the parts occupy, in the model's own units.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const mesh of json.meshes) {
+    for (const primitive of mesh.primitives || []) {
+      if (primitive.attributes?.POSITION === undefined) continue;
+      const pos = readAccessor(json, bin, primitive.attributes.POSITION);
+      for (let i = 0; i < pos.count; i += 1) {
+        const x = pos.values[i * 3];
+        const y = pos.values[i * 3 + 1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return glbBuffer;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+
+  // 2. Append the photo and its sampler/texture/material.
+  const chunks = [bin];
+  let cursor = bin.length;
+  const align = () => {
+    const need = (4 - (cursor % 4)) % 4;
+    if (need) {
+      chunks.push(Buffer.alloc(need, 0));
+      cursor += need;
+    }
+  };
+  const addView = (buf) => {
+    align();
+    json.bufferViews = json.bufferViews || [];
+    json.bufferViews.push({ buffer: 0, byteOffset: cursor, byteLength: buf.length });
+    chunks.push(buf);
+    cursor += buf.length;
+    return json.bufferViews.length - 1;
+  };
+
+  const imageView = addView(photo);
+  json.images = [{ bufferView: imageView, mimeType }];
+  json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
+  json.textures = [{ sampler: 0, source: 0 }];
+  json.materials = json.materials || [];
+  const photoMaterial = json.materials.length;
+  json.materials.push({
+    name: 'product photo',
+    doubleSided: false,
+    pbrMetallicRoughness: {
+      baseColorTexture: { index: 0 },
+      metallicFactor: 0.0,
+      roughnessFactor: 0.75,
+    },
+  });
+
+  const addFloatAccessor = (values, type, width) => {
+    const buf = Buffer.alloc(values.length * 4);
+    values.forEach((v, i) => buf.writeFloatLE(v, i * 4));
+    const view = addView(buf);
+    json.accessors = json.accessors || [];
+    json.accessors.push({
+      bufferView: view,
+      componentType: 5126,
+      count: values.length / width,
+      type,
+    });
+    return json.accessors.length - 1;
+  };
+
+  const addIndexAccessor = (indices) => {
+    const big = indices.length > 0 && Math.max(...indices) > 65535;
+    const buf = Buffer.alloc(indices.length * (big ? 4 : 2));
+    indices.forEach((v, i) => (big ? buf.writeUInt32LE(v, i * 4) : buf.writeUInt16LE(v, i * 2)));
+    const view = addView(buf);
+    json.accessors = json.accessors || [];
+    json.accessors.push({
+      bufferView: view,
+      componentType: big ? 5125 : 5123,
+      count: indices.length,
+      type: 'SCALAR',
+    });
+    return json.accessors.length - 1;
+  };
+
+  // 3. Split every primitive into the faces that look at the camera and the rest.
+  for (const mesh of json.meshes) {
+    const rebuilt = [];
+    for (const primitive of mesh.primitives || []) {
+      if (primitive.attributes?.POSITION === undefined || primitive.material === undefined) {
+        rebuilt.push(primitive);
+        continue;
+      }
+      const pos = readAccessor(json, bin, primitive.attributes.POSITION);
+      let indices;
+      if (primitive.indices !== undefined) {
+        indices = Array.from(readAccessor(json, bin, primitive.indices).values);
+      } else {
+        indices = Array.from({ length: pos.count }, (_, i) => i);
+      }
+      const normals =
+        primitive.attributes.NORMAL !== undefined ? readAccessor(json, bin, primitive.attributes.NORMAL).values : null;
+
+      const front = [];
+      const rest = [];
+      for (let i = 0; i + 2 < indices.length; i += 3) {
+        const a = indices[i];
+        let nz = 0;
+        if (normals) {
+          nz = (normals[a * 3] + normals[indices[i + 1] * 3] + normals[indices[i + 2] * 3]) / 3;
+        } else {
+          const ax = pos.values[a * 3];
+          const ay = pos.values[a * 3 + 1];
+          const az = pos.values[a * 3 + 2];
+          const bx = pos.values[indices[i + 1] * 3];
+          const by = pos.values[indices[i + 1] * 3 + 1];
+          const bz = pos.values[indices[i + 1] * 3 + 2];
+          const cx = pos.values[indices[i + 2] * 3];
+          const cy = pos.values[indices[i + 2] * 3 + 1];
+          const cz = pos.values[indices[i + 2] * 3 + 2];
+          const ux = bx - ax;
+          const uy = by - ay;
+          const uz = bz - az;
+          const vx = cx - ax;
+          const vy = cy - ay;
+          const vz = cz - az;
+          const nx = uy * vz - uz * vy;
+          const ny = uz * vx - ux * vz;
+          const nz0 = ux * vy - uy * vx;
+          const len = Math.hypot(nx, ny, nz0) || 1;
+          nz = nz0 / len;
+        }
+        if (nz >= frontZ) front.push(a, indices[i + 1], indices[i + 2]);
+        else rest.push(a, indices[i + 1], indices[i + 2]);
+      }
+
+      if (front.length) {
+        const uvs = new Array(pos.count * 2);
+        for (let i = 0; i < pos.count; i += 1) {
+          const u = (pos.values[i * 3] - minX) / spanX;
+          const v = (pos.values[i * 3 + 1] - minY) / spanY;
+          uvs[i * 2] = inset + u * (1 - 2 * inset);
+          uvs[i * 2 + 1] = inset + v * (1 - 2 * inset);
+        }
+        const uvAccessor = addFloatAccessor(uvs, 'VEC2', 2);
+        rebuilt.push({
+          attributes: { ...primitive.attributes, TEXCOORD_0: uvAccessor },
+          indices: addIndexAccessor(front),
+          material: photoMaterial,
+        });
+      }
+      if (rest.length) {
+        rebuilt.push({ ...primitive, indices: addIndexAccessor(rest) });
+      }
+    }
+    mesh.primitives = rebuilt;
+  }
+
+  return buildGlb(json, Buffer.concat(chunks));
+}
+
 export function isDracoCompressed(glbBuffer) {
   try {
     const { json } = parseGlb(glbBuffer);

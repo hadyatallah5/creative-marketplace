@@ -45,6 +45,7 @@ import { compressGlb } from './glbCompress.service.js';
 import { describeProduct, PoolRefusedError } from './visionParts.service.js';
 import { assembleToGlb } from './partsAssembler.js';
 import { preparePhoto } from './photoPrep.service.js';
+import { projectPhotoOntoParts } from './glbTexture.service.js';
 
 const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
 const SPACE_IDS = {
@@ -265,7 +266,21 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  let storedGlb = rawGlb;
  if (PROVIDER === 'parts') {
  // The assembler writes one material per (colour, finish) pair, so the GLB already
- // shows real colour; there are no vertex colours to bake.
+ // shows real colour; there are no vertex colours to bake. Then the photo goes on the
+ // front faces, which is what makes a box model read as the actual product.
+ try {
+ const photo = await fs.readFile(prep.path);
+ const projected = projectPhotoOntoParts(rawGlb, photo, { mimeType: 'image/jpeg' });
+ if (projected && projected !== rawGlb) {
+ rawGlb = projected;
+ console.log(
+ `[model-generation] product ${productId}: photo projected onto the parts model, ` +
+ `${Math.round(rawGlb.length / 1024)}KB`
+ );
+ }
+ } catch (err) {
+ console.warn(`[model-generation] product ${productId}: photo projection skipped (${err.message})`);
+ }
  console.log(`[model-generation] product ${productId}: assembled parts model, ${Math.round(rawGlb.length / 1024)}KB`);
  } else if (hasTextureImage(rawGlb)) {
  console.log(`[model-generation] product ${productId}: provider ${PROVIDER} returned a textured GLB, keeping it`);
