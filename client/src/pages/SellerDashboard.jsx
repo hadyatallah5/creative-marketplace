@@ -18,6 +18,8 @@ const STATUS_TEXT = {
   failed: '3D failed',
   // Out of free model requests for today. Not a failure: nothing was spent on it.
   deferred: 'waiting for tomorrow',
+  // The pool is refusing right now; the product retries itself one attempt at a time.
+  waiting: 'waiting for the model pool',
 };
 
 

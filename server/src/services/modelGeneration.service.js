@@ -42,7 +42,7 @@ import {
   hasTextureImage,
 } from './glbTexture.service.js';
 import { compressGlb } from './glbCompress.service.js';
-import { describeProduct } from './visionParts.service.js';
+import { describeProduct, PoolRefusedError } from './visionParts.service.js';
 import { assembleToGlb } from './partsAssembler.js';
 
 const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
@@ -189,7 +189,7 @@ async function generateWithHunyuan(app, imagePath, extraViews) {
  * views (Hunyuan only) are extra root-relative image paths: front/back/left/right.
  * @returns {Promise<{ modelUrl: string, modelUrlIos: string | null }>}
  */
-export async function generateModelFromImage({ imageUrl, productId, views = null }) {
+export async function generateModelFromImage({ imageUrl, productId, views = null, maxAttempts }) {
  if (PROVIDER !== 'parts' && !process.env.HF_TOKEN) {
  throw new Error(
  'HF_TOKEN is not set, so the 3D Space cannot be called (ZeroGPU needs an ' +
@@ -208,7 +208,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  let partsDoc = null;
  if (PROVIDER === 'parts') {
  // No Space is involved, so nothing is connected and nothing is polled.
- const built = await generateWithPartsVision({ imagePath, productId, tempDir });
+ const built = await generateWithPartsVision({ imagePath, productId, tempDir, maxAttempts });
  rawGlb = built.glb;
  partsDoc = built.parts;
  } else if (PROVIDER === 'hunyuan3d') {
@@ -287,8 +287,8 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  * The vision path: photo -> placed parts -> GLB, in one pass. No GPU, no Space, and
  * nothing to poll, so a failure here is a failed call, not a failed queue.
  */
-async function generateWithPartsVision({ imagePath, productId, tempDir }) {
- const { parts, model, attempts } = await describeProduct({ imagePath });
+async function generateWithPartsVision({ imagePath, productId, tempDir, maxAttempts }) {
+ const { parts, model, attempts } = await describeProduct({ imagePath, maxAttempts });
  if (attempts.length) {
  console.warn(
  `[model-generation] product ${productId}: ${attempts.length} vision attempt(s) failed before ${model} answered`
@@ -324,12 +324,24 @@ async function generateWithPartsVision({ imagePath, productId, tempDir }) {
 const CLAIM_STALE_MS = Number(process.env.MODEL_CLAIM_STALE_MS || 90 * 1000);
 const HEARTBEAT_MS = Number(process.env.MODEL_HEARTBEAT_MS || 30 * 1000);
 
+// How a build waits for a congested free pool instead of spending the day's allowance on
+// it: two attempts when the seller asks, then one attempt every dozen minutes for a
+// couple of hours, then tomorrow. Ten attempts inside twelve minutes was the wrong shape.
+const FIRST_ATTEMPTS = Math.max(1, Number(process.env.VISION_FIRST_ATTEMPTS || 2));
+const WAIT_INTERVAL_MS = Math.max(60 * 1000, Number(process.env.MODEL_WAIT_INTERVAL_MS || 12 * 60 * 1000));
+const WAIT_WINDOW_MS = Math.max(WAIT_INTERVAL_MS, Number(process.env.MODEL_WAIT_WINDOW_MS || 2 * 60 * 60 * 1000));
+
 export const DEFERRED_MESSAGE =
   'The free model pool is used up for today, so this build was not started. Try again tomorrow.';
 
+export const WAITING_MESSAGE =
+  'The free model pool is refusing requests right now. This product is waiting its turn and will try again by itself, one attempt at a time.';
+
 /** Statuses a fresh job may take over. A ready model is only rebuilt when asked for. */
 function claimableStatuses(allowReady) {
-  return allowReady ? ['pending', 'failed', 'deferred', 'ready'] : ['pending', 'failed', 'deferred'];
+  return allowReady
+    ? ['pending', 'failed', 'deferred', 'waiting', 'ready']
+    : ['pending', 'failed', 'deferred', 'waiting'];
 }
 
 /**
@@ -364,7 +376,7 @@ export function claimFilter({ productId, allowReady = false, now = new Date(), s
  */
 export async function enqueueModelGeneration(
   productId,
-  { allowReady = false, ProductModel = Product, run = runGeneration } = {}
+  { allowReady = false, maxAttempts = FIRST_ATTEMPTS, ProductModel = Product, run = runGeneration } = {}
 ) {
   const claimId = randomUUID();
   const now = new Date();
@@ -390,7 +402,7 @@ export async function enqueueModelGeneration(
   }
 
   setImmediate(() => {
-    run(String(productId), claimId).catch((err) => {
+    run(String(productId), claimId, { maxAttempts }).catch((err) => {
       console.error(`[model-generation] product ${productId}: job crashed: ${err.message}`);
     });
   });
@@ -402,7 +414,7 @@ export async function enqueueModelGeneration(
  * The job itself. Owns the product only while its claim is the one stored on the product,
  * so a job that was replaced can never overwrite the result of the job that replaced it.
  */
-async function runGeneration(productId, claimId) {
+async function runGeneration(productId, claimId, { maxAttempts = FIRST_ATTEMPTS } = {}) {
   const owns = { _id: productId, modelClaimId: claimId };
 
   // Refresh the claim while the job runs. A restart stops this timer, which is how the
@@ -438,6 +450,7 @@ async function runGeneration(productId, claimId) {
       imageUrl: product.imageUrl,
       productId: String(product._id),
       views: product.views,
+      maxAttempts,
     });
 
     await finish({
@@ -449,17 +462,47 @@ async function runGeneration(productId, claimId) {
     });
     console.log(`[model-generation] product ${productId} ready: ${result.modelUrl}`);
   } catch (err) {
-    // Out of free requests is not the product's fault: it is parked, not failed, and it
-    // does not spend one of the product's attempts.
-    const deferred = err?.name === 'QuotaExhaustedError';
-    await finish(
-      {
-        modelStatus: deferred ? 'deferred' : 'failed',
-        modelError: String(err.message || err).slice(0, MAX_ERROR_LENGTH),
-      },
-      { countAttempt: !deferred }
-    );
-    console.warn(`[model-generation] product ${productId} ${deferred ? 'deferred' : 'failed'}: ${err.message}`);
+    const message = String(err.message || err).slice(0, MAX_ERROR_LENGTH);
+    const now = Date.now();
+
+    if (err?.name === 'QuotaExhaustedError') {
+      // Our own daily allowance is gone. There is nothing to wait for today.
+      await finish({ modelStatus: 'deferred', modelError: message }, { countAttempt: false });
+      console.warn(`[model-generation] product ${productId} deferred: ${message}`);
+    } else if (err?.name === 'PoolRefusedError') {
+      // The pool refused without answering once. Wait for a better minute instead of
+      // spending the allowance on a burst: one attempt every few minutes, then tomorrow.
+      const existing = await Product.findById(productId).select('modelWaitUntil').lean();
+      const waitUntil =
+        existing?.modelWaitUntil && new Date(existing.modelWaitUntil).getTime() > now
+          ? new Date(existing.modelWaitUntil)
+          : new Date(now + WAIT_WINDOW_MS);
+
+      if (now < waitUntil.getTime()) {
+        const nextAttemptAt = new Date(now + WAIT_INTERVAL_MS);
+        await finish({
+          modelStatus: 'waiting',
+          modelError: WAITING_MESSAGE.slice(0, MAX_ERROR_LENGTH),
+          modelNextAttemptAt: nextAttemptAt,
+          modelWaitUntil: waitUntil,
+        });
+        console.warn(
+          `[model-generation] product ${productId} waiting: pool refused ${err.attempts || 1} attempt(s); ` +
+            `next single attempt at ${nextAttemptAt.toISOString()}, giving up at ${waitUntil.toISOString()}`
+        );
+      } else {
+        await finish({
+          modelStatus: 'deferred',
+          modelError: DEFERRED_MESSAGE.slice(0, MAX_ERROR_LENGTH),
+          modelNextAttemptAt: null,
+          modelWaitUntil: null,
+        });
+        console.warn(`[model-generation] product ${productId} deferred: waiting window over (${message})`);
+      }
+    } else {
+      await finish({ modelStatus: 'failed', modelError: message });
+      console.warn(`[model-generation] product ${productId} failed: ${message}`);
+    }
   } finally {
     clearInterval(heartbeat);
   }

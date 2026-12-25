@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed', 'deferred'];
+export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed', 'deferred', 'waiting'];
 
 const productSchema = new mongoose.Schema(
   {
@@ -39,6 +39,11 @@ const productSchema = new mongoose.Schema(
     // When the running job started. Diagnostic only: it is what tells a stuck product
     // apart from one that is genuinely still working.
     modelJobAt: { type: Date, default: null },
+
+    // Set while the product waits for a congested free model pool: the next single attempt,
+    // and the moment after which it stops waiting and says "try tomorrow" instead.
+    modelNextAttemptAt: { type: Date, default: null, index: true },
+    modelWaitUntil: { type: Date, default: null },
 
     // The job that owns this product right now, and the last time it proved it was alive.
     // One product gets one job: a second instance only takes the product over when the

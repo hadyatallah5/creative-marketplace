@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { connectDb } from './config/db.js';
 import { repairStoredModels } from './services/modelRepair.service.js';
 import { startModelRecovery } from './services/modelRecovery.service.js';
+import { startWaitingQueue } from './services/modelWaitingQueue.service.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/marketplace';
@@ -33,6 +34,8 @@ async function start() {
     // photo, at boot and then on a timer, so a restart costs the seller a wait rather
     // than a dead listing.
     startModelRecovery();
+    // A product waiting on a congested free pool gets one attempt at a time, not a burst.
+    startWaitingQueue();
   });
 }
 

@@ -51,6 +51,29 @@ export class QuotaExhaustedError extends Error {
 }
 
 /**
+ * The pool refused every attempt without a single model answering. That is not the
+ * photo's fault and not a reason to give up: it is a reason to come back in a few
+ * minutes, which is what the waiting queue does.
+ */
+export class PoolRefusedError extends Error {
+  constructor(message, attempts) {
+    super(message);
+    this.name = 'PoolRefusedError';
+    this.attempts = attempts;
+  }
+}
+
+/**
+ * True when a failed attempt came from a model that answered and could not describe the
+ * photo (bad JSON), rather than from the pool refusing to run it at all. One such answer
+ * means the photo is the problem, so parking it to retry later is pointless.
+ */
+function answeredButUnusable(error) {
+  const text = String(error || '').toLowerCase();
+  return text.includes('no usable parts json');
+}
+
+/**
  * Free model requests left today, read from OpenRouter's own key endpoint, or null when
  * it cannot be read (no key, network trouble) - in which case the build just goes ahead.
  * The endpoint answers, for this account:
@@ -229,12 +252,13 @@ async function callProvider({ provider, model, dataUrl, prompt }) {
  *
  * @returns {Promise<{parts: object, model: string, provider: string, attempts: Array<{provider: string, model: string, error: string}>}>}
  */
-export async function describeProduct({ imagePath }) {
+export async function describeProduct({ imagePath, maxAttempts = MAX_ATTEMPTS }) {
   const providers = activeProviders();
   if (!providers.length) {
     throw new Error('No vision provider is configured: set OPENROUTER_API_KEY (and optionally GROQ_API_KEY)');
   }
 
+  const budgetAttempts = Math.max(1, Number(maxAttempts) || MAX_ATTEMPTS);
   const failures = [];
   const started = Date.now();
   let attempt = 0;
@@ -252,7 +276,7 @@ export async function describeProduct({ imagePath }) {
     );
   }
 
-  while (attempt < MAX_ATTEMPTS && Date.now() - started < BUDGET_MS) {
+  while (attempt < budgetAttempts && Date.now() - started < BUDGET_MS) {
     const provider = providers[attempt % providers.length];
     const model = provider.models[Math.floor(attempt / providers.length) % provider.models.length];
     attempt += 1;
@@ -272,7 +296,7 @@ export async function describeProduct({ imagePath }) {
       }
     }
     console.warn(
-      `[vision-parts] attempt ${attempt}/${MAX_ATTEMPTS} ${provider.name}/${model} failed after ` +
+      `[vision-parts] attempt ${attempt}/${budgetAttempts} ${provider.name}/${model} failed after ` +
         `${Math.round((Date.now() - started) / 1000)}s: ${out.error}`
     );
 
@@ -285,14 +309,17 @@ export async function describeProduct({ imagePath }) {
     }
 
     const remaining = BUDGET_MS - (Date.now() - started);
-    if (attempt >= MAX_ATTEMPTS || remaining <= wait) break;
+    if (attempt >= budgetAttempts || remaining <= wait) break;
     await new Promise((r) => setTimeout(r, wait));
     wait = Math.min(90000, Math.round(wait * 1.8));
   }
 
   const spent = Math.round((Date.now() - started) / 1000);
   const last = failures.slice(-3).map((f) => `${f.provider}/${f.model}: ${f.error}`).join(' | ');
-  throw new Error(
-    `no vision model returned a parts list after ${failures.length} attempts over ${spent}s (${last})`
-  );
+  const message = `no vision model returned a parts list after ${failures.length} attempts over ${spent}s (${last})`;
+  // Nothing answered at all: the pool is refusing, so the product waits instead of failing.
+  if (failures.length > 0 && !failures.some((f) => answeredButUnusable(f.error))) {
+    throw new PoolRefusedError(message, failures.length);
+  }
+  throw new Error(message);
 }

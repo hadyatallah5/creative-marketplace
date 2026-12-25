@@ -1064,7 +1064,8 @@ input[type='file']::file-selector-button {
 }
 
 /* Parked because the free model pool is out for today; nothing went wrong with the photo. */
-.pill-deferred {
+.pill-deferred,
+.pill-waiting {
   background: #eef1f6;
   color: #4b5563;
 }
