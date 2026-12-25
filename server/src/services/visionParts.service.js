@@ -135,7 +135,14 @@ function activeProviders() {
       models: OPENROUTER_MODELS,
     },
   ];
-  if (process.env.HF_TOKEN) {
+  const hfModels = (process.env.HF_VISION_MODELS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // Hugging Face's router answers 402 for an account with no card: its Inference
+  // Providers need credits. So it is only asked when a model is named explicitly, which
+  // is also how it can be switched off without touching the token.
+  if (process.env.HF_TOKEN && hfModels.length > 0 && process.env.HF_VISION_MODELS !== 'off') {
     // Hugging Face is a third, independent pool. The token is already in this service's
     // environment from the Space work, so this needs no new account, no card and no
     // signup; it simply joins the same round as everyone else and is cancelled the moment
@@ -144,10 +151,7 @@ function activeProviders() {
       name: 'huggingface',
       url: process.env.HF_VISION_URL || 'https://router.huggingface.co/v1/chat/completions',
       apiKey: process.env.HF_TOKEN,
-      models: (process.env.HF_VISION_MODELS || 'Qwen/Qwen2.5-VL-7B-Instruct')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
+      models: hfModels,
     });
   }
 
