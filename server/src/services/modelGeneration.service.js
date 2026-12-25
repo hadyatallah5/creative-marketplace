@@ -44,6 +44,7 @@ import {
 import { compressGlb } from './glbCompress.service.js';
 import { describeProduct, PoolRefusedError } from './visionParts.service.js';
 import { assembleToGlb } from './partsAssembler.js';
+import { preparePhoto } from './photoPrep.service.js';
 
 const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
 const SPACE_IDS = {
