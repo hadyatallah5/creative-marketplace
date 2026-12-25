@@ -34,7 +34,12 @@ export default function ProductDetail() {
     if (!product?.modelUrl) return undefined;
     const viewer = viewerRef.current;
     if (!viewer) return undefined;
-    const check = () => setArAvailable(Boolean(viewer.canActivateAR));
+    // React does not reliably attach onLoad to a custom element, so the load event is
+    // wired here, where the capability check already lives.
+    const check = () => {
+      setArAvailable(Boolean(viewer.canActivateAR));
+      if (viewer.loaded) setModelLoaded(true);
+    };
     const onStatus = (event) => {
       setArStatus(event.detail.status);
       if (event.detail.status === 'failed') setArAvailable(false);
@@ -42,6 +47,7 @@ export default function ProductDetail() {
     viewer.addEventListener('load', check);
     viewer.addEventListener('ar-status', onStatus);
     check();
+    if (viewer.loaded) setModelLoaded(true);
     return () => {
       viewer.removeEventListener('load', check);
       viewer.removeEventListener('ar-status', onStatus);
@@ -144,7 +150,6 @@ export default function ProductDetail() {
                   alt={product.name}
                   ar
                   ar-modes="webxr scene-viewer quick-look"
-                  onLoad={() => setModelLoaded(true)}
                   camera-controls
                   environment-image="neutral"
                   exposure="1.1"
