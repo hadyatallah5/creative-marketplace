@@ -27,6 +27,10 @@ function sceneViewerIntent(modelUrl, fallbackUrl) {
   );
 }
 
+// Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
+// came from, or two people argue about a page that no longer exists.
+const AR_BUILD = 'ar-4 scene-viewer intent + session log';
+
 export default function ProductDetail() {
   const { id } = useParams();
   const [product, setProduct] = useState(null);
@@ -47,7 +51,13 @@ export default function ProductDetail() {
   // ?diag=1 shows what this device actually reports about AR. It is never on for a buyer:
   // it exists so one screenshot from a phone that will not launch AR can settle the cause.
   const diag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
-  const [arLog, setArLog] = useState([]);
+  const [arLog, setArLog] = useState(() => {
+    try {
+      return JSON.parse(window.sessionStorage.getItem('ar-log') || '[]');
+    } catch {
+      return [];
+    }
+  });
   const [arError, setArError] = useState(null);
   const [xrSupport, setXrSupport] = useState('checking');
 
@@ -76,6 +86,14 @@ export default function ProductDetail() {
     };
   }, [product?.id, product?.modelUrl]);
 
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem('ar-log', JSON.stringify(arLog.slice(-12)));
+    } catch {
+      // Private mode: the log is a courtesy, not a requirement.
+    }
+  }, [arLog]);
 
   useEffect(() => {
     if (!diag) return undefined;
@@ -151,7 +169,7 @@ export default function ProductDetail() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!modelLoaded || arAvailable === false || arStatus === 'failed'}
+              disabled={!modelLoaded}
               onClick={() => {
                 // activateAR() stays inside the tap: Android refuses a launch that is not
                 // part of the user's gesture, and mounting the viewer earlier does not
@@ -230,6 +248,7 @@ export default function ProductDetail() {
               {diag && (
                 <pre className="ar-diag">
 {[
+  `build: ${AR_BUILD}`,
   `model-viewer: ${window.customElements && customElements.get('model-viewer') ? 'registered' : 'not registered'}`,
   `user agent: ${navigator.userAgent}`,
   `navigator.xr: ${navigator.xr ? 'present' : 'absent'}`,
