@@ -657,6 +657,7 @@ export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
         primitive.attributes.NORMAL !== undefined ? readAccessor(json, bin, primitive.attributes.NORMAL).values : null;
 
       const front = [];
+      const back = [];
       const rest = [];
       for (let i = 0; i + 2 < indices.length; i += 3) {
         const a = indices[i];
@@ -685,25 +686,44 @@ export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
           const len = Math.hypot(nx, ny, nz0) || 1;
           nz = nz0 / len;
         }
-        if (nz >= frontZ) front.push(a, indices[i + 1], indices[i + 2]);
-        else rest.push(a, indices[i + 1], indices[i + 2]);
+        // Both the front and the back planes get the photo, the back one mirrored, so the
+        // model wears the product whichever side the camera opens on. Side faces keep
+        // their flat colour, which is what stops the photo smearing round the edges.
+        if (nz >= frontZ) {
+          front.push(a, indices[i + 1], indices[i + 2]);
+        } else if (nz <= -frontZ) {
+          back.push(a, indices[i + 1], indices[i + 2]);
+        } else {
+          rest.push(a, indices[i + 1], indices[i + 2]);
+        }
       }
 
-      if (front.length) {
+      const uvFor = (mirror) => {
         const uvs = new Array(pos.count * 2);
         for (let i = 0; i < pos.count; i += 1) {
           const u = (pos.values[i * 3] - minX) / spanX;
           const v = (pos.values[i * 3 + 1] - minY) / spanY;
           const w = bounds.u1 - bounds.u0;
           const h = bounds.v1 - bounds.v0;
-          uvs[i * 2] = bounds.u0 + inset * w + u * w * (1 - 2 * inset);
+          const uu = mirror ? 1 - u : u;
+          uvs[i * 2] = bounds.u0 + inset * w + uu * w * (1 - 2 * inset);
           // glTF puts the UV origin at the top-left, the model's Y points up.
           uvs[i * 2 + 1] = bounds.v0 + inset * h + (1 - v) * h * (1 - 2 * inset);
         }
-        const uvAccessor = addFloatAccessor(uvs, 'VEC2', 2);
+        return addFloatAccessor(uvs, 'VEC2', 2);
+      };
+
+      if (front.length) {
         rebuilt.push({
-          attributes: { ...primitive.attributes, TEXCOORD_0: uvAccessor },
+          attributes: { ...primitive.attributes, TEXCOORD_0: uvFor(false) },
           indices: addIndexAccessor(front),
+          material: photoMaterial,
+        });
+      }
+      if (back.length) {
+        rebuilt.push({
+          attributes: { ...primitive.attributes, TEXCOORD_0: uvFor(true) },
+          indices: addIndexAccessor(back),
           material: photoMaterial,
         });
       }
