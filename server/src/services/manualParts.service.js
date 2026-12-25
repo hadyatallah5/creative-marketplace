@@ -94,7 +94,12 @@ export async function buildModelFromParts({ productId, parts }) {
     } catch (err) {
       console.warn(`[model-manual] product ${productId}: photo projection skipped (${err.message})`);
     }
-    glb = await compressGlb(glb, { label: `manual build ${productId}` });
+    // A photo-projected model is served uncompressed: Draco rewrites the attributes and
+    // the texture stops rendering in the viewer, and these models are small (a few hundred
+    // KB) because they are boxes, so there is nothing worth compressing.
+    if (!manifest.photoProjected) {
+      glb = await compressGlb(glb, { label: `manual build ${productId}` });
+    }
     const modelFilename = `${productId}.glb`;
     await deleteByName(modelFilename);
     await saveBuffer(glb, { filename: modelFilename, contentType: 'model/gltf-binary' });
