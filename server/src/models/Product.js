@@ -64,6 +64,10 @@ const productSchema = new mongoose.Schema(
     // model can be traced back to a bad description or a bad assembly.
     parts: { type: mongoose.Schema.Types.Mixed, default: null },
 
+    // Who wrote the parts list: the vision model ("vision") or a person finishing a build
+    // by hand while the free pool refused ("manual"). Same assembler either way.
+    modelSource: { type: String, default: null },
+
     // Hidden listings stay in the seller's own dashboard but never appear in the shop.
     hidden: { type: Boolean, default: false, index: true },
 

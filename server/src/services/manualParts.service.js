@@ -1,0 +1,106 @@
+/**
+ * Build a model from a parts list a human wrote, through exactly the same assembler and
+ * the same storage as the automated path.
+ *
+ * This exists for the moment the free pool refuses while a seller is standing in front of
+ * their committee. Only the description needs a model; the assembly does not. A person who
+ * can read the photo can therefore finish the build in under a minute, and the product ends
+ * up indistinguishable from an automated one - same GLB, same storage, same viewer.
+ */
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import Product from '../models/Product.js';
+import { saveBuffer, deleteByName } from '../storage/gridfs.js';
+import { assembleToGlb } from './partsAssembler.js';
+import { compressGlb } from './glbCompress.service.js';
+
+export class PartsValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'PartsValidationError';
+  }
+}
+
+/** The same shape the vision model returns, checked before it reaches the assembler. */
+export function validateParts(input) {
+  let doc = input;
+  if (typeof doc === 'string') {
+    try {
+      doc = JSON.parse(doc);
+    } catch (err) {
+      throw new PartsValidationError(`That is not valid JSON: ${err.message}`);
+    }
+  }
+  if (!doc || typeof doc !== 'object') throw new PartsValidationError('The parts JSON must be an object');
+  if (!Array.isArray(doc.parts) || doc.parts.length === 0) {
+    throw new PartsValidationError('The parts JSON needs a non-empty "parts" array');
+  }
+  if (doc.parts.length > 200) throw new PartsValidationError('That is more than 200 parts; check the list');
+
+  doc.parts.forEach((part, index) => {
+    const where = `part ${index + 1}${part && part.name ? ` (${part.name})` : ''}`;
+    if (!part || typeof part !== 'object') throw new PartsValidationError(`${where} is not an object`);
+    if (!part.name) throw new PartsValidationError(`${where} has no name`);
+    if (!part.box || typeof part.box !== 'object') throw new PartsValidationError(`${where} has no box`);
+    for (const axis of ['x', 'y', 'z']) {
+      const range = part.box[axis];
+      if (
+        !Array.isArray(range) ||
+        range.length !== 2 ||
+        range.some((n) => typeof n !== 'number' || !Number.isFinite(n))
+      ) {
+        throw new PartsValidationError(`${where} needs box.${axis} as two numbers, like [0, 40]`);
+      }
+      if (range[1] < range[0]) throw new PartsValidationError(`${where} has box.${axis} backwards: [${range}]`);
+    }
+  });
+
+  return doc;
+}
+
+/**
+ * @returns {Promise<{manifest: object, product: object}>}
+ */
+export async function buildModelFromParts({ productId, parts }) {
+  const doc = validateParts(parts);
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-manual-'));
+  const outPath = path.join(tempDir, `${productId}-manual.glb`);
+  let manifest;
+  try {
+    manifest = assembleToGlb(doc, outPath);
+    let glb = await fs.readFile(outPath);
+    glb = await compressGlb(glb, { label: `manual build ${productId}` });
+    const modelFilename = `${productId}.glb`;
+    await deleteByName(modelFilename);
+    await saveBuffer(glb, { filename: modelFilename, contentType: 'model/gltf-binary' });
+    manifest.bytes = glb.length;
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  // A human build is the answer, not a race: it replaces whatever the queue was doing.
+  const product = await Product.findByIdAndUpdate(
+    productId,
+    {
+      modelUrl: `/uploads/${productId}.glb`,
+      modelUrlIos: null,
+      modelStatus: 'ready',
+      modelError: null,
+      parts: doc,
+      modelSource: 'manual',
+      modelClaimId: null,
+      modelClaimAt: null,
+      modelNextAttemptAt: null,
+      modelWaitUntil: null,
+    },
+    { new: true }
+  );
+
+  console.log(
+    `[model-manual] product ${productId}: built ${manifest.parts} parts (${manifest.triangles} triangles, ` +
+      `${Math.round((manifest.bytes || 0) / 1024)}KB) from a parts list written by hand`
+  );
+  return { manifest, product };
+}

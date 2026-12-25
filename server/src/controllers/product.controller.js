@@ -2,6 +2,7 @@ import Product from '../models/Product.js';
 import { enqueueModelGeneration } from '../services/modelGeneration.service.js';
 import { saveBuffer, uniqueFilename, deleteByName } from '../storage/gridfs.js';
 import { compressGlb } from '../services/glbCompress.service.js';
+import { buildModelFromParts, PartsValidationError } from '../services/manualParts.service.js';
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
 // client reaches it through the Vite proxy or by LAN IP.
@@ -142,6 +143,25 @@ export async function createProduct(req, res, next) {
 
     res.status(201).json({ product: toPublicJSON(product) });
   } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/products/:id/parts - build this product's model from a parts list written by
+// hand, through the same assembler and storage the automated path uses.
+export async function buildProductFromParts(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+
+    const { manifest } = await buildModelFromParts({ productId: String(product._id), parts: req.body });
+    const fresh = await Product.findById(product._id);
+    res.json({ product: toPublicJSON(fresh), manifest });
+  } catch (err) {
+    if (err instanceof PartsValidationError) return res.status(400).json({ error: err.message });
     next(err);
   }
 }
