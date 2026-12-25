@@ -734,7 +734,13 @@ export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
     mesh.primitives = rebuilt;
   }
 
-  return buildGlb(json, Buffer.concat(chunks));
+  // Everything appended above lives past the end of the original buffer, so the buffer's
+  // declared length has to grow with it. A loader honours that number and simply never
+  // reads the photo or the new UVs otherwise.
+  const binOut = Buffer.concat(chunks);
+  json.buffers = json.buffers || [{ byteLength: 0 }];
+  json.buffers[0].byteLength = binOut.length;
+  return buildGlb(json, binOut);
 }
 
 export function isDracoCompressed(glbBuffer) {
