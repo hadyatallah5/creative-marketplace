@@ -7,6 +7,11 @@
  *    Three calls - /preprocess cuts the object out of its background, /generate_mvs
  *    makes six sparse views, /make3d reconstructs the mesh. It exports vertex colours
  *    only, so the result goes through the texture bake below.
+ *  - `parts`: no reconstruction service at all. A free vision model on OpenRouter
+ *    describes the photo as a placed-parts list, and partsAssembler.js builds the GLB
+ *    from that list. Cheaper and faster than either Space, and it is the only provider
+ *    that can use the extra angles as text context rather than as images.
+ *
  *  - `hunyuan3d`: the public Hugging Face Space `tencent/Hunyuan3D-2`. One call does the
  *    whole job and returns a textured GLB. It also accepts up to four views of the same
  *    object (front, back, left, right), which is the only way either provider can see
@@ -36,6 +41,8 @@ import {
   hasTextureImage,
 } from './glbTexture.service.js';
 import { compressGlb } from './glbCompress.service.js';
+import { describeProduct } from './visionParts.service.js';
+import { assembleToGlb } from './partsAssembler.js';
 
 const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
 const SPACE_IDS = {
@@ -182,7 +189,7 @@ async function generateWithHunyuan(app, imagePath, extraViews) {
  * @returns {Promise<{ modelUrl: string, modelUrlIos: string | null }>}
  */
 export async function generateModelFromImage({ imageUrl, productId, views = null }) {
- if (!process.env.HF_TOKEN) {
+ if (PROVIDER !== 'parts' && !process.env.HF_TOKEN) {
  throw new Error(
  'HF_TOKEN is not set, so the 3D Space cannot be called (ZeroGPU needs an ' +
  'authenticated token). Add HF_TOKEN to the environment, or upload a .glb from the dashboard.'
@@ -190,7 +197,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  }
 
  const spaceId = SPACE_IDS[PROVIDER];
- if (!spaceId) throw new Error(`Unknown MODEL_PROVIDER "${PROVIDER}"`);
+ if (PROVIDER !== 'parts' && !spaceId) throw new Error(`Unknown MODEL_PROVIDER "${PROVIDER}"`);
 
  const imageFilename = path.basename(imageUrl);
  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-'));
@@ -199,7 +206,9 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
 
  let rawGlb;
- if (PROVIDER === 'hunyuan3d') {
+ if (PROVIDER === 'parts') {
+ rawGlb = await generateWithPartsVision({ imagePath, productId, tempDir });
+ } else if (PROVIDER === 'hunyuan3d') {
  const extraViews = await stageViews(views, tempDir);
  try {
  rawGlb = await generateWithHunyuan(app, imagePath, extraViews);
@@ -220,7 +229,11 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // (they show a white model). Bake those colours into an embedded texture so AR shows
  // real colour. Hunyuan already returns a textured GLB and skips this.
  let storedGlb = rawGlb;
- if (hasTextureImage(rawGlb)) {
+ if (PROVIDER === 'parts') {
+ // The assembler writes one material per (colour, finish) pair, so the GLB already
+ // shows real colour; there are no vertex colours to bake.
+ console.log(`[model-generation] product ${productId}: assembled parts model, ${Math.round(rawGlb.length / 1024)}KB`);
+ } else if (hasTextureImage(rawGlb)) {
  console.log(`[model-generation] product ${productId}: provider ${PROVIDER} returned a textured GLB, keeping it`);
  } else {
  try {
@@ -263,6 +276,27 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
 
  // iOS Quick Look needs no USDZ: model-viewer generates one from the GLB on the fly.
  return { modelUrl: `/uploads/${modelFilename}`, modelUrlIos: null };
+}
+
+/**
+ * The vision path: photo -> placed parts -> GLB, in one pass. No GPU, no Space, and
+ * nothing to poll, so a failure here is a failed call, not a failed queue.
+ */
+async function generateWithPartsVision({ imagePath, productId, tempDir }) {
+ const { parts, model, attempts } = await describeProduct({ imagePath });
+ if (attempts.length) {
+ console.warn(
+ `[model-generation] product ${productId}: ${attempts.length} vision attempt(s) failed before ${model} answered`
+ );
+ }
+ const outPath = path.join(tempDir, `${productId}-parts.glb`);
+ const manifest = assembleToGlb(parts, outPath);
+ console.log(
+ `[model-generation] product ${productId}: ${model} described ${manifest.parts} parts ` +
+ `(${manifest.boxes} boxes, ${manifest.drawer_fronts} drawer fronts, ${manifest.pulls} pulls) -> ` +
+ `${manifest.triangles} triangles${manifest.warnings.length ? `, warnings: ${manifest.warnings.join('; ')}` : ''}`
+ );
+ return fs.readFile(outPath);
 }
 
 /**
