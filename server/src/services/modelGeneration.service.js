@@ -46,6 +46,7 @@ import { describeProduct, PoolRefusedError } from './visionParts.service.js';
 import { assembleToGlb } from './partsAssembler.js';
 import { preparePhoto } from './photoPrep.service.js';
 import { projectPhotoOntoParts } from './glbTexture.service.js';
+import { photoObjectBounds } from './photoPrep.service.js';
 
 const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
 const SPACE_IDS = {
@@ -270,7 +271,8 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // front faces, which is what makes a box model read as the actual product.
  try {
  const photo = await fs.readFile(prep.path);
- const projected = projectPhotoOntoParts(rawGlb, photo, { mimeType: 'image/jpeg' });
+ const bounds = await photoObjectBounds(prep.path);
+ const projected = projectPhotoOntoParts(rawGlb, photo, { mimeType: 'image/jpeg', bounds });
  if (projected && projected !== rawGlb) {
  rawGlb = projected;
  console.log(

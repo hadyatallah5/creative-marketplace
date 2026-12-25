@@ -352,6 +352,60 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
 }
 
 /**
+ * Where the object sits inside a product photo, as fractions of the frame.
+ *
+ * A shopping-app photo leaves a wide white margin around the product, so mapping a model's
+ * bounding box onto the whole frame would put the chair's base on empty floor. This finds
+ * the non-background pixels and returns the box they occupy, for the photo projection.
+ *
+ * @returns {Promise<{u0: number, v0: number, u1: number, v1: number} | null>}
+ */
+export async function photoObjectBounds(input) {
+  try {
+    const { data, info } = await sharp(input, { failOn: 'none' })
+      .rotate()
+      .resize({ width: 400, withoutEnlargement: true })
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const { width, height, channels } = info;
+    const px = (x, y) => {
+      const i = (y * width + x) * channels;
+      return data[i] + data[i + 1] + data[i + 2];
+    };
+    // The backdrop of a product photo is the lightest large area; anything clearly darker
+    // than it is the product. 700/765 is the same white-ish line photoPrep uses.
+    const OBJECT = 700;
+    let left = width;
+    let right = -1;
+    let top = height;
+    let bottom = -1;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (px(x, y) < OBJECT) {
+          if (x < left) left = x;
+          if (x > right) right = x;
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+        }
+      }
+    }
+    if (right <= left || bottom <= top) return null;
+    // A little breathing room, and never outside the frame.
+    const padX = (right - left) * 0.02;
+    const padY = (bottom - top) * 0.02;
+    return {
+      u0: Math.max(0, (left - padX) / width),
+      u1: Math.min(1, (right + padX) / width),
+      v0: Math.max(0, (top - padY) / height),
+      v1: Math.min(1, (bottom + padY) / height),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The step the vision build calls: prepare the photo, and hand back the original on any
  * failure or when preprocessing is switched off (PHOTO_PREP=off).
  *

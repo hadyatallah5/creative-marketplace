@@ -542,7 +542,10 @@ export function hasOwnMaterials(glbBuffer) {
  */
 export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
   const mimeType = options.mimeType || 'image/jpeg';
-  const inset = options.padding ?? 0.04;
+  const inset = options.padding ?? 0.02;
+  // Where the object sits in the photo. Without it the model's box is stretched over the
+  // whole frame, which puts a chair's base on the empty floor below it.
+  const bounds = options.bounds || { u0: 0, v0: 0, u1: 1, v1: 1 };
   const frontZ = options.frontZ ?? 0.35;
   const { json, bin } = parseGlb(glbBuffer);
   if (json.images?.length || json.textures?.length) return glbBuffer;
@@ -691,9 +694,11 @@ export function projectPhotoOntoParts(glbBuffer, photo, options = {}) {
         for (let i = 0; i < pos.count; i += 1) {
           const u = (pos.values[i * 3] - minX) / spanX;
           const v = (pos.values[i * 3 + 1] - minY) / spanY;
-          uvs[i * 2] = inset + u * (1 - 2 * inset);
+          const w = bounds.u1 - bounds.u0;
+          const h = bounds.v1 - bounds.v0;
+          uvs[i * 2] = bounds.u0 + inset * w + u * w * (1 - 2 * inset);
           // glTF puts the UV origin at the top-left, the model's Y points up.
-          uvs[i * 2 + 1] = inset + (1 - v) * (1 - 2 * inset);
+          uvs[i * 2 + 1] = bounds.v0 + inset * h + (1 - v) * h * (1 - 2 * inset);
         }
         const uvAccessor = addFloatAccessor(uvs, 'VEC2', 2);
         rebuilt.push({

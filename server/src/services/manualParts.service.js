@@ -15,6 +15,7 @@ import { saveBuffer, deleteByName } from '../storage/gridfs.js';
 import { assembleToGlb } from './partsAssembler.js';
 import { compressGlb } from './glbCompress.service.js';
 import { projectPhotoOntoParts } from './glbTexture.service.js';
+import { photoObjectBounds } from './photoPrep.service.js';
 import { openDownloadStreamByName } from '../storage/gridfs.js';
 
 export class PartsValidationError extends Error {
@@ -83,7 +84,8 @@ export async function buildModelFromParts({ productId, parts }) {
         for await (const chunk of openDownloadStreamByName(filename)) chunks.push(chunk);
         const photo = Buffer.concat(chunks);
         const mimeType = /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg';
-        const projected = projectPhotoOntoParts(glb, photo, { mimeType });
+        const bounds = await photoObjectBounds(photo);
+        const projected = projectPhotoOntoParts(glb, photo, { mimeType, bounds });
         if (projected && projected !== glb) {
           glb = projected;
           manifest.photoProjected = true;
