@@ -37,7 +37,7 @@ function sceneViewerIntent(modelUrl, fallbackUrl) {
 
 // Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
 // came from, or two people argue about a page that no longer exists.
-const AR_BUILD = 'ar-7 arabic fallback on android';
+const AR_BUILD = 'ar-8 says so when the camera never opens';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -210,6 +210,14 @@ export default function ProductDetail() {
                         if (v && typeof v.activateAR === 'function' && v.canActivateAR) {
                           step('link did not take; trying activateAR');
                           v.activateAR();
+                          // If the camera did not open, the page is still on screen. Say so
+                          // in words: a button that silently does nothing is the worst result.
+                          window.setTimeout(() => {
+                            if (stillHere()) {
+                              step('activateAR did not open the camera');
+                              setArStatus('failed');
+                            }
+                          }, 2000);
                         } else {
                           step('no AR path left on this device');
                           setArStatus('failed');
