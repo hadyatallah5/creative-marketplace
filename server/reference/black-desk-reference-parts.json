@@ -1,0 +1,511 @@
+{
+ "units": "cm",
+ "frame": "origin at the floor under the front-left corner; X right, Y up, Z into the scene (0 at the front-most face)",
+ "plinth": {
+  "inset_cm": 2.0,
+  "reveal_cm": 1.3,
+  "reveal_colour": "#CFD3D8",
+  "reveal_finish": "chrome",
+  "body_colour": "#141416",
+  "body_finish": "matte lacquer"
+ },
+ "parts": [
+  {
+   "name": "plinth_left",
+   "type": "box",
+   "box": {
+    "x": [
+     2.0,
+     34.4
+    ],
+    "y": [
+     0.0,
+     6.6
+    ],
+    "z": [
+     4.9,
+     74.9
+    ]
+   },
+   "colour": "#141416",
+   "finish": "matte lacquer"
+  },
+  {
+   "name": "reveal_left",
+   "type": "box",
+   "box": {
+    "x": [
+     2.0,
+     34.4
+    ],
+    "y": [
+     6.6,
+     7.5
+    ],
+    "z": [
+     4.9,
+     74.9
+    ]
+   },
+   "colour": "#CFD3D8",
+   "finish": "chrome"
+  },
+  {
+   "name": "plinth_right",
+   "type": "box",
+   "box": {
+    "x": [
+     68.5,
+     127.0
+    ],
+    "y": [
+     0.0,
+     6.6
+    ],
+    "z": [
+     4.9,
+     74.9
+    ]
+   },
+   "colour": "#141416",
+   "finish": "matte lacquer"
+  },
+  {
+   "name": "reveal_right",
+   "type": "box",
+   "box": {
+    "x": [
+     68.5,
+     127.0
+    ],
+    "y": [
+     6.6,
+     7.5
+    ],
+    "z": [
+     4.9,
+     74.9
+    ]
+   },
+   "colour": "#CFD3D8",
+   "finish": "chrome"
+  },
+  {
+   "name": "body left of the recess",
+   "type": "box",
+   "box": {
+    "x": [
+     2.0,
+     36.4
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     5.9,
+     75.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "bevel": 0.15,
+   "pedestal": "left"
+  },
+  {
+   "name": "body right of the recess",
+   "type": "box",
+   "box": {
+    "x": [
+     66.5,
+     127.0
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     5.9,
+     75.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "bevel": 0.15,
+   "pedestal": "right"
+  },
+  {
+   "name": "body behind the recess",
+   "type": "box",
+   "box": {
+    "x": [
+     36.4,
+     66.5
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     31.9,
+     75.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "bevel": 0.15
+  },
+  {
+   "name": "desk top",
+   "type": "box",
+   "box": {
+    "x": [
+     0.0,
+     129.0
+    ],
+    "y": [
+     76.2,
+     81.5
+    ],
+    "z": [
+     3.9,
+     77.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "bevel": 0.25
+  },
+  {
+   "name": "front left corner post",
+   "type": "box",
+   "box": {
+    "x": [
+     2.0,
+     6.1
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     5.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "left"
+  },
+  {
+   "name": "left cabinet door",
+   "type": "box",
+   "box": {
+    "x": [
+     6.1,
+     30.7
+    ],
+    "y": [
+     12.9,
+     76.2
+    ],
+    "z": [
+     3.9,
+     5.9
+    ]
+   },
+   "colour": "#B0692C",
+   "finish": "veneer",
+   "pedestal": "left"
+  },
+  {
+   "name": "black divider",
+   "type": "box",
+   "box": {
+    "x": [
+     30.7,
+     36.4
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     5.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "left"
+  },
+  {
+   "name": "kneehole back panel (seen deep inside the opening)",
+   "type": "box",
+   "box": {
+    "x": [
+     36.4,
+     66.5
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     30.4,
+     31.9
+    ]
+   },
+   "colour": "#B0692C",
+   "finish": "veneer"
+  },
+  {
+   "name": "recess soffit",
+   "type": "box",
+   "box": {
+    "x": [
+     36.4,
+     66.5
+    ],
+    "y": [
+     74.0,
+     76.2
+    ],
+    "z": [
+     5.9,
+     31.9
+    ]
+   },
+   "colour": "#141416",
+   "finish": "matte lacquer"
+  },
+  {
+   "name": "black divider",
+   "type": "box",
+   "box": {
+    "x": [
+     66.5,
+     72.0
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     5.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "right"
+  },
+  {
+   "name": "drawer housing",
+   "type": "box",
+   "box": {
+    "x": [
+     72.0,
+     116.5
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     6.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "right"
+  },
+  {
+   "name": "front right corner post",
+   "type": "box",
+   "box": {
+    "x": [
+     116.5,
+     127.0
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     5.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "right"
+  },
+  {
+   "name": "right end panel",
+   "type": "box",
+   "box": {
+    "x": [
+     127.0,
+     129.0
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     75.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "right"
+  },
+  {
+   "name": "left end panel (mirror)",
+   "type": "box",
+   "box": {
+    "x": [
+     0.0,
+     2.0
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     3.9,
+     75.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer",
+   "pedestal": "left"
+  },
+  {
+   "name": "back",
+   "type": "box",
+   "box": {
+    "x": [
+     2.0,
+     127.0
+    ],
+    "y": [
+     7.5,
+     76.2
+    ],
+    "z": [
+     75.9,
+     77.9
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer"
+  },
+  {
+   "name": "four drawer fronts",
+   "type": "drawer",
+   "box": {
+    "x": [
+     72.7,
+     115.8
+    ],
+    "y": [
+     12.9,
+     76.2
+    ],
+    "z": [
+     2.7,
+     3.9
+    ]
+   },
+   "count": 4,
+   "gap": 0.7,
+   "bevel": 0.12,
+   "colour": "#B0692C",
+   "finish": "veneer"
+  },
+  {
+   "name": "drawer pull 1",
+   "type": "pull",
+   "box": {
+    "x": [
+     75.25,
+     113.25
+    ],
+    "y": [
+     23.675,
+     26.675
+    ],
+    "z": [
+     0.0,
+     3.0
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer"
+  },
+  {
+   "name": "drawer pull 2",
+   "type": "pull",
+   "box": {
+    "x": [
+     75.25,
+     113.25
+    ],
+    "y": [
+     39.5,
+     42.5
+    ],
+    "z": [
+     0.0,
+     3.0
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer"
+  },
+  {
+   "name": "drawer pull 3",
+   "type": "pull",
+   "box": {
+    "x": [
+     75.25,
+     113.25
+    ],
+    "y": [
+     55.325,
+     58.325
+    ],
+    "z": [
+     0.0,
+     3.0
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer"
+  },
+  {
+   "name": "drawer pull 4",
+   "type": "pull",
+   "box": {
+    "x": [
+     75.25,
+     113.25
+    ],
+    "y": [
+     71.15,
+     74.15
+    ],
+    "z": [
+     0.0,
+     3.0
+    ]
+   },
+   "colour": "#0B0B0D",
+   "finish": "gloss lacquer"
+  }
+ ]
+}
