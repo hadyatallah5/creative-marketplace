@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import CameraView from '../components/CameraView.jsx';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
 
@@ -37,7 +38,7 @@ function sceneViewerIntent(modelUrl, fallbackUrl) {
 
 // Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
 // came from, or two people argue about a page that no longer exists.
-const AR_BUILD = 'ar-8 says so when the camera never opens';
+const AR_BUILD = 'ar-9 camera view on android';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -56,6 +57,8 @@ export default function ProductDetail() {
   // activateAR() on the viewer. Toggling the preview and leaving the real button inside
   // the viewer is how a capable phone ends up with a button that appears to do nothing.
   const [arStatus, setArStatus] = useState(null);
+  // Android without ARCore: the camera view is the honest path, and it needs no system AR.
+  const [cameraView, setCameraView] = useState(false);
   // ?diag=1 shows what this device actually reports about AR. It is never on for a buyer:
   // it exists so one screenshot from a phone that will not launch AR can settle the cause.
   const diag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
@@ -142,6 +145,18 @@ export default function ProductDetail() {
 
   return (
     <article>
+      {cameraView && glb && (
+        <CameraView
+          src={glb}
+          poster={assetUrl(product.imageUrl)}
+          name={product.name}
+          onClose={() => setCameraView(false)}
+          onUnavailable={() => {
+            setCameraView(false);
+            setArStatus('failed');
+          }}
+        />
+      )}
       <Link to="/" className="back-link">
         &larr; All products
       </Link>
@@ -187,6 +202,11 @@ export default function ProductDetail() {
                 setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} tap received (${android ? 'android' : 'not android'})`]);
                 try {
                   if (android && glb) {
+                    setCameraView(true);
+                    setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} opening the camera view`]);
+                    return;
+                  }
+                  if (false) {
                     // Three ways in, tried in the order Google documents them for the web:
                     // the link form first, then the explicit intent, then the viewer's own
                     // launch. Each step is logged, so a screenshot says how far it got.
@@ -241,7 +261,11 @@ export default function ProductDetail() {
               title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
             >
               {ready
-                ? !modelLoaded
+                ? /android/i.test(navigator.userAgent)
+                  ? modelLoaded
+                    ? 'شوف المنتج بالكاميرا'
+                    : 'بنجهز الموديل...'
+                  : !modelLoaded
                   ? 'Loading 3D...'
                   : arAvailable === false || arStatus === 'failed'
                     ? 'View 3D preview'
