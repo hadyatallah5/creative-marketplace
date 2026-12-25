@@ -206,7 +206,9 @@ export default function ProductDetail() {
                   ? 'Loading 3D...'
                   : arAvailable === false || arStatus === 'failed'
                     ? 'View 3D preview'
-                    : 'View in your room'
+                    : /iphone|ipad|ipod/i.test(navigator.userAgent)
+                      ? 'iPhone Product View'
+                      : 'View in your room'
                 : arLabel}
             </button>
           </div>
