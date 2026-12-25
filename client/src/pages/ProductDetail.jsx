@@ -238,7 +238,13 @@ export default function ProductDetail() {
                   style={{ width: '100%', height: '100%' }}
                 >
                   <button slot="ar-button" className="ar-button">
-                    View in your room
+                    {/* The viewer wires this button to Quick Look itself, and hides it when
+                        this device cannot open AR. Android never sees it (CSS hides it, the
+                        Arabic path is the camera button above), so the name only has to be
+                        right for an iPhone and for a desktop that can really open AR. */}
+                    {/iphone|ipad|ipod/i.test(navigator.userAgent)
+                      ? 'iPhone Product View'
+                      : 'View in your room'}
                   </button>
                 </model-viewer>
               </div>
