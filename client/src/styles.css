@@ -655,11 +655,19 @@ a:hover {
   background: linear-gradient(160deg, var(--sky-100), var(--sky-50));
 }
 
-/* Android: one control only. The Arabic button above opens the camera view, so the
-   viewer's built-in AR button and its caption stay out of the way. iPhone keeps Quick Look. */
-.ar-viewer-one-button .ar-button,
-.ar-viewer-one-button model-viewer::part(default-ar-button) {
+/* The viewer's own AR button is never shown: the page offers the two named controls above,
+   and Quick Look is started from the iPhone one through the viewer's API. This has to be the
+   shadow part rather than a page class, because once AR is available the viewer adopts its
+   button into its own shadow root, where the page's stylesheet cannot reach it. */
+.ar-viewer model-viewer::part(default-ar-button) {
   display: none;
+}
+
+/* The sentence shown when the control he tapped does not fit the phone in his hand. */
+.device-note {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
 }
 
 .ar-button {

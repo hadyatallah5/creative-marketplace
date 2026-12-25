@@ -35,6 +35,9 @@ export default function ProductDetail() {
   // activateAR() on the viewer. Toggling the preview and leaving the real button inside
   // the viewer is how a capable phone ends up with a button that appears to do nothing.
   const [arStatus, setArStatus] = useState(null);
+  // One plain sentence, shown when he taps the control that does not fit the phone in his
+  // hand. Cleared as soon as a path actually opens.
+  const [deviceNote, setDeviceNote] = useState(null);
   // Android without ARCore: the camera view is the honest path, and it needs no system AR.
   const [cameraView, setCameraView] = useState(false);
   // Which control this page offers. Exactly one of the three states is ever on screen:
@@ -172,64 +175,84 @@ export default function ProductDetail() {
           </ul>
 
           <div className="detail-actions">
+            {/* Both controls, on every device, side by side: he chooses by the phone in his
+                hand. Each one does what it says, and the one that cannot work here says so
+                in a sentence instead of doing nothing. */}
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!modelLoaded}
-              onClick={() => {
-                // iPhone: Quick Look through the viewer, inside the tap. Android never
-                // reaches here; it opens the camera view instead.
-                const viewer = viewerRef.current;
-                const android = /android/i.test(navigator.userAgent);
-                setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} tap received (${android ? 'android' : 'not android'})`]);
-                try {
-                  if (android && glb) {
-                    setCameraView(true);
-                    setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} opening the camera view`]);
-                    return;
-                  }
-                  if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
-                    viewer.activateAR();
-                    return;
-                  }
-                  setArStatus('failed');
-                  setArError('activateAR not callable or canActivateAR false');
-                } catch (err) {
-                  setArStatus('failed');
-                  setArError(String(err && err.message ? err.message : err));
-                }
-              }}
               disabled={!ready}
-              title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
+              onClick={() => {
+                setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} Android Product View tapped`]);
+                if (!isAndroid) {
+                  setDeviceNote(
+                    isIos
+                      ? 'The Android camera view needs an Android phone. Tap iPhone Product View on this phone.'
+                      : 'Both views need a phone: Android Product View on an Android phone, iPhone Product View on an iPhone.'
+                  );
+                  return;
+                }
+                setDeviceNote(null);
+                setCameraView(true);
+              }}
+              title={ready ? 'Open the camera and put the product in the room' : 'The 3D model is not ready yet'}
             >
-              {ready
-                ? isAndroid
-                  ? modelLoaded
-                    ? 'Android Product View'
-                    : 'بنجهز الموديل...'
-                  : !modelLoaded
-                  ? 'Loading 3D...'
-                  : arAvailable === false || arStatus === 'failed'
-                    ? 'View 3D preview'
-                    : isIos
-                      ? 'iPhone Product View'
-                      : 'View in your room'
-                : arLabel}
+              Android Product View
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!ready}
+              onClick={() => {
+                const viewer = viewerRef.current;
+                setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} iPhone Product View tapped`]);
+                if (isAndroid) {
+                  setDeviceNote('The iPhone view needs an iPhone. Tap Android Product View on this phone.');
+                  return;
+                }
+                if (viewer && typeof viewer.activateAR === 'function' && viewer.canActivateAR) {
+                  setDeviceNote(null);
+                  try {
+                    viewer.activateAR();
+                  } catch (err) {
+                    setArStatus('failed');
+                    setArError(String(err && err.message ? err.message : err));
+                    setDeviceNote('Quick Look did not open. Tap iPhone Product View again, or use Android Product View on an Android phone.');
+                  }
+                  return;
+                }
+                setArStatus('failed');
+                setArError('activateAR not callable or canActivateAR false');
+                setDeviceNote(
+                  isIos
+                    ? 'Quick Look is not available in this browser. Open this page in Safari on the iPhone.'
+                    : 'Both views need a phone: Android Product View on an Android phone, iPhone Product View on an iPhone.'
+                );
+              }}
+              title={ready ? 'Open this product in the room through Quick Look' : 'The 3D model is not ready yet'}
+            >
+              iPhone Product View
             </button>
           </div>
 
+          {!ready && <p className="muted device-note">{arLabel}</p>}
+          {deviceNote && (
+            <p className="muted device-note" role="status">
+              {deviceNote}
+            </p>
+          )}
+
           {ready && (
             <div className="ar-panel">
-              {/* One viewer covers both platforms, with exactly one control each: Android's
-                  is the camera button above, so AR is off here and the viewer renders no AR
-                  button of its own; iPhone's is the slotted button, wired to Quick Look. */}
-              <div className={isAndroid ? 'ar-viewer ar-viewer-one-button' : 'ar-viewer'}>
+              {/* One viewer covers both platforms. Its own AR button is hidden: the page's two
+                  named controls are the only way in, and both of them are always on screen. */}
+              <div className="ar-viewer">
                 <model-viewer
                   ref={viewerRef}
                   src={glb}
                   ios-src={usdz || undefined}
                   alt={product.name}
-                  ar={!isAndroid}
+                  ar
                   ar-modes="webxr scene-viewer quick-look"
                   camera-controls
                   environment-image="neutral"
@@ -240,15 +263,9 @@ export default function ProductDetail() {
                   poster={assetUrl(product.imageUrl)}
                   style={{ width: '100%', height: '100%' }}
                 >
-                  {/* Not rendered on Android at all. A CSS rule cannot do this job: when AR is
-                      available the viewer adopts the slotted button into its shadow root, out of
-                      reach of the page's stylesheet, which is how an iPhone control appeared on
-                      an Android phone. The viewer wires this button to Quick Look itself. */}
-                  {!isAndroid && (
-                    <button slot="ar-button" className="ar-button">
-                      {isIos ? 'iPhone Product View' : 'View in your room'}
-                    </button>
-                  )}
+                  {/* The viewer's own AR button is hidden in CSS on every platform: the only
+                      two controls are the named buttons above, and Quick Look is started from
+                      the iPhone one through the viewer's own API. */}
                 </model-viewer>
               </div>
               {diag && (
