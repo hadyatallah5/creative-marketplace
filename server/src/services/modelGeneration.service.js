@@ -203,12 +203,12 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-'));
  const imagePath = await storedFileToTemp(imageFilename, path.join(tempDir, imageFilename));
 
- const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
-
  let rawGlb;
  if (PROVIDER === 'parts') {
+ // No Space is involved, so nothing is connected and nothing is polled.
  rawGlb = await generateWithPartsVision({ imagePath, productId, tempDir });
  } else if (PROVIDER === 'hunyuan3d') {
+ const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
  const extraViews = await stageViews(views, tempDir);
  try {
  rawGlb = await generateWithHunyuan(app, imagePath, extraViews);
@@ -222,6 +222,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  rawGlb = await generateWithHunyuan(app, imagePath, null);
  }
  } else {
+ const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
  rawGlb = await generateWithInstantMesh(app, imagePath, tempDir);
  }
 
