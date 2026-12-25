@@ -1,9 +1,16 @@
 /**
  * Image-to-3D generation.
  *
- * Two providers, chosen with MODEL_PROVIDER:
+ * Providers, chosen with MODEL_PROVIDER, tried in order with the first failure handing over
+ * to the next:
  *
- *  - `instantmesh` (default): the public Hugging Face Space `TencentARC/InstantMesh`.
+ *  - `trellis2` (default): the community Hugging Face Space `suvadityamuk/trellis2-cuda`,
+ *    running Microsoft's TRELLIS.2. One call, one textured GLB, 11.5-11.7s, 150k faces at a
+ *    1024 texture. On the site's own photos it reconstructs what the photo actually shows -
+ *    an open side, a drawer front, the books on a desk - where InstantMesh produced a slab.
+ *    It is one person's benchmark Space, so it can be asleep, paused or broken; that is what
+ *    the fallback is for.
+ *  - `instantmesh`: the public Hugging Face Space `TencentARC/InstantMesh`.
  *    Three calls - /preprocess cuts the object out of its background, /generate_mvs
  *    makes six sparse views, /make3d reconstructs the mesh. It exports vertex colours
  *    only, so the result goes through the texture bake below.
@@ -17,11 +24,11 @@
  *    object (front, back, left, right), which is the only way either provider can see
  *    around a shape that one photo cannot describe.
  *
- * Why not microsoft/TRELLIS.2: that Space asks ZeroGPU for a 240s task, which becomes a
- * 360s request and is rejected for free Hugging Face accounts ("The requested GPU
+ * Why not microsoft/TRELLIS.2: the *official* Space asks ZeroGPU for a 240s task, which
+ * becomes a 360s request and is rejected for free Hugging Face accounts ("The requested GPU
  * duration (360s) is larger than the maximum allowed ... Subscribe to PRO"). Only a PRO
- * account can call it. Every GPU call used here is 90s or less, so a free account can
- * run the whole pipeline inside its daily GPU allowance.
+ * account can call that one. The community `trellis2-cuda` Space runs the same model in a
+ * task short enough for a free account, which is why the default points at it.
  *
  * A Hugging Face token is still required: ZeroGPU meters every caller by daily GPU
  * seconds (unauthenticated 2 min/day, free account 5 min/day, PRO 40 min/day), and
@@ -45,14 +52,39 @@ import {
 import { compressGlb } from './glbCompress.service.js';
 import { describeProduct, PoolRefusedError } from './visionParts.service.js';
 import { assembleToGlb } from './partsAssembler.js';
-import { preparePhoto } from './photoPrep.service.js';
+import { preparePhoto, removeBackground } from './photoPrep.service.js';
+import { transcodeWebpTextures } from './glbWebp.service.js';
 import { projectPhotoOntoParts } from './glbTexture.service.js';
 import { photoObjectBounds } from './photoPrep.service.js';
 
-const PROVIDER = (process.env.MODEL_PROVIDER || 'instantmesh').toLowerCase();
+const PROVIDER = (process.env.MODEL_PROVIDER || 'trellis2').toLowerCase();
 const SPACE_IDS = {
+ trellis2: process.env.HF_SPACE_TRELLIS || 'suvadityamuk/trellis2-cuda',
  instantmesh: process.env.HF_SPACE_ID || 'TencentARC/InstantMesh',
  hunyuan3d: process.env.HF_SPACE_HUNYUAN || 'tencent/Hunyuan3D-2',
+};
+// Who takes over when the provider above it fails, in order. TRELLIS.2 is the best model
+// here and the least dependable Space, so InstantMesh - slower and coarser, but it has been
+// answering for weeks - sits behind it. The parts builder needs no GPU and is the last resort
+// in generateModelFromImage itself.
+const FALLBACK_PROVIDERS = (process.env.MODEL_PROVIDER_FALLBACKS || 'instantmesh')
+ .split(',')
+ .map((name) => name.trim().toLowerCase())
+ .filter((name) => name && name !== 'parts');
+// TRELLIS.2 is fast, so a second attempt costs 12s; InstantMesh asks for a minute of GPU per
+// try, so it gets its old three.
+const TRIES = {
+ trellis2: Number(process.env.TRELLIS_TRIES || 2),
+ instantmesh: Number(process.env.MODEL_GENERATION_TRIES || 3),
+ hunyuan3d: 1,
+};
+// From the Space's own UI. 150k faces and a 1024 texture are what produced the two models
+// that matched his photos; the run takes about 11.6s at these settings.
+const TRELLIS_DEFAULTS = {
+ seed: Number(process.env.TRELLIS_SEED || 42),
+ randomize: false,
+ faces: Number(process.env.TRELLIS_FACES || 150000),
+ texture: process.env.TRELLIS_TEXTURE || '1024',
 };
 const TIMEOUT_MS = Number(process.env.MODEL_GENERATION_TIMEOUT_MS || 300000);
 const MAX_ERROR_LENGTH = 300;
@@ -129,6 +161,57 @@ async function stageViews(views, tempDir) {
  staged[side] = await storedFileToTemp(path.basename(url), path.join(tempDir, name));
  }
  return staged;
+}
+
+async function generateWithTrellis2(app, imagePath, tempDir) {
+ // One call does the whole job: the cut-out goes in, a textured GLB comes out. Outputs are
+ // [file, glb, ...]; the GLB is the second one.
+ const prediction = await withTimeout(
+ app.predict('/cuda_only', [
+ handle_file(imagePath),
+ TRELLIS_DEFAULTS.seed,
+ TRELLIS_DEFAULTS.randomize,
+ TRELLIS_DEFAULTS.faces,
+ TRELLIS_DEFAULTS.texture,
+ ]),
+ 'TRELLIS.2 generation'
+ );
+ const outputs = prediction?.data || [];
+ const file = outputs[1] || outputs[0];
+ if (!file?.url && !file?.path) throw new Error('TRELLIS.2 returned no GLB file');
+ const staged = await stageFile(file, path.join(tempDir, 'trellis.glb'));
+ return fs.readFile(staged);
+}
+
+/**
+ * One run of one Space provider. Everything provider-specific lives here, so the retry and
+ * fallback loop above it does not care which Space it is talking to.
+ */
+async function runSpaceProvider(name, { imagePath, cutoutPath, tempDir, views, productId }) {
+ const app = await withTimeout(
+ Client.connect(SPACE_IDS[name], { token: process.env.HF_TOKEN }),
+ `Connecting to ${name}`
+ );
+ if (name === 'trellis2') {
+ // The cut-out, not the raw photo: TRELLIS.2 reconstructs whatever is in the image, so a
+ // photo with a floor in it comes back with the floor modelled too.
+ return generateWithTrellis2(app, cutoutPath || imagePath, tempDir);
+ }
+ if (name === 'hunyuan3d') {
+ const extraViews = await stageViews(views, tempDir);
+ try {
+ return await generateWithHunyuan(app, imagePath, extraViews);
+ } catch (err) {
+ // A multi-view run that fails must never cost the seller their listing: retry the
+ // same photo on its own, which is the path that always worked.
+ if (Object.keys(extraViews).length === 0) throw err;
+ console.warn(
+ `[model-generation] product ${productId}: multi-view generation failed (${err.message}); retrying with the main photo only`
+ );
+ return generateWithHunyuan(app, imagePath, null);
+ }
+ }
+ return generateWithInstantMesh(app, imagePath, tempDir);
 }
 
 async function generateWithInstantMesh(app, imagePath, tempDir) {
@@ -242,6 +325,10 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // A real generation costs the account a slot from today's allowance, so the slot is
  // taken before the Space is called. When there is none left, the seller still gets a
  // model: the parts path builds one now, and nothing is spent.
+ // The Space providers to try, best first, then the fallback. The parts builder needs no GPU
+ // and is reached by falling through the whole chain.
+ const chain = PROVIDER === 'parts' ? [] : [PROVIDER, ...FALLBACK_PROVIDERS.filter((name) => SPACE_IDS[name])];
+
  let provider = PROVIDER;
  let slot = null;
  if (provider !== 'parts') {
@@ -252,52 +339,63 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  }
  }
 
+ // TRELLIS.2 rebuilds whatever the photo contains, floor included, so it is handed the
+ // cut-out the site already knows how to make rather than the raw photo. The cut-out is only
+ // worth the few seconds when a Space that wants one is in the chain.
+ let cutoutPath = null;
+ if (chain.includes('trellis2')) {
+ if (prep.cutout && prep.cutout.applied) {
+ cutoutPath = prep.path;
+ } else {
+ try {
+ const cut = await removeBackground(prep.path, path.join(tempDir, 'trellis-cutout.jpg'));
+ if (cut.applied) {
+ cutoutPath = path.join(tempDir, 'trellis-cutout.jpg');
+ console.log(`[model-generation] product ${productId}: cut-out for TRELLIS.2 in ${cut.ms}ms`);
+ } else {
+ console.warn(`[model-generation] product ${productId}: no cut-out for TRELLIS.2 (${cut.reason}); sending the prepared photo`);
+ }
+ } catch (err) {
+ console.warn(`[model-generation] product ${productId}: cut-out failed (${err.message}); sending the prepared photo`);
+ }
+ }
+ }
+
  const startedAt = Date.now();
- // A run can die inside the Space for no fault of ours: one in three did on the night this
- // was measured, in its last stage. His one generation of the day must not be lost to that,
- // so a Space run is retried before anything is reported. Retries share the one slot: the
- // product is what the allowance pays for, not the attempt.
- const MAX_TRIES = Math.max(1, Number(process.env.MODEL_GENERATION_TRIES || 3));
+ // A run can die inside a Space for no fault of ours, and TRELLIS.2 runs on one person's
+ // benchmark Space, so the whole chain is retried before anything is reported. Every attempt
+ // shares the one slot: the product is what the allowance pays for, not the attempt.
  let tries = 0;
  let spaceError = null;
  if (provider !== 'parts') {
  try {
- if (provider === 'hunyuan3d') {
- const app = await withTimeout(Client.connect(SPACE_IDS.hunyuan3d, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
- const extraViews = await stageViews(views, tempDir);
- try {
- rawGlb = await generateWithHunyuan(app, imagePath, extraViews);
- } catch (err) {
- // A multi-view run that fails must never cost the seller their listing: retry the
- // same photo on its own, which is the path that always worked.
- if (Object.keys(extraViews).length === 0) throw err;
- console.warn(
- `[model-generation] product ${productId}: multi-view generation failed (${err.message}); retrying with the main photo only`
- );
- rawGlb = await generateWithHunyuan(app, imagePath, null);
- }
- } else {
- for (let attempt = 1; attempt <= MAX_TRIES; attempt += 1) {
- tries = attempt;
+ for (const name of chain) {
+ const attempts = Math.max(1, TRIES[name] || TRIES.instantmesh || 1);
+ let failed = null;
+ for (let attempt = 1; attempt <= attempts; attempt += 1) {
+ tries += 1;
  const attemptAt = Date.now();
  try {
- const app = await withTimeout(Client.connect(SPACE_IDS[provider], { token: process.env.HF_TOKEN }), 'Connecting to the Space');
- rawGlb = await generateWithInstantMesh(app, imagePath, tempDir);
- console.log(`[model-generation] product ${productId}: Space run ${attempt}/${MAX_TRIES} ok in ${Date.now() - attemptAt}ms`);
- spaceError = null;
+ rawGlb = await runSpaceProvider(name, { imagePath, cutoutPath, tempDir, views, productId });
+ provider = name;
+ console.log(`[model-generation] product ${productId}: ${name} run ${attempt}/${attempts} ok in ${Date.now() - attemptAt}ms`);
+ failed = null;
  break;
  } catch (err) {
- spaceError = err;
- const ms = Date.now() - attemptAt;
+ failed = err;
  console.warn(
- `[model-generation] product ${productId}: Space run ${attempt}/${MAX_TRIES} failed after ${ms}ms: ${err.message}`
+ `[model-generation] product ${productId}: ${name} run ${attempt}/${attempts} failed after ${Date.now() - attemptAt}ms: ${err.message}`
  );
  // A spent day will not answer on the second try either: stop here and keep the wait.
  if (/quota/i.test(String(err.message || ''))) break;
  }
  }
- if (spaceError) throw spaceError;
+ if (!failed) break;
+ spaceError = failed;
+ if (/quota/i.test(String(failed.message || ''))) break;
+ console.warn(`[model-generation] product ${productId}: ${name} did not deliver; moving to the next provider`);
  }
+ if (!rawGlb) throw spaceError || new Error('No provider returned a model');
  await settleRun({
  day: slot.day,
  entryKey: slot.entryKey,
@@ -318,14 +416,14 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  gpuSecondsRequested: tries * GPU_SECONDS_PER_TRY,
  });
  if (!/quota/i.test(String(err.message || ''))) {
- // Not the allowance: the Space let us down after every try. The product still gets a
- // model, and the seller gets one plain line saying which one it is.
+ // Not the allowance: every Space let us down. The product still gets a model, and the
+ // seller gets one plain line saying which one it is.
  console.warn(
- `[model-generation] product ${productId}: the Space failed ${tries} time(s) (${err.message}); building the fast model instead`
+ `[model-generation] product ${productId}: no Space delivered after ${tries} attempt(s) (${err.message}); building the fast model instead`
  );
  provider = 'parts';
  notice = REAL_MODEL_MISSED_MESSAGE;
- }
+ } else {
  // The Space itself says the day's GPU is gone. Believe it, write the day off, and build
  // the fast model so the seller is not left with nothing.
  const spent = await markDaySpent({ reason: err.message, resetsAt: parseReset(err.message) });
@@ -337,12 +435,31 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  notice = REAL_GENERATION_SPENT_MESSAGE(spent.resetsAt);
  }
  }
+ }
 
  if (provider === 'parts') {
  // No Space is involved, so nothing is connected and nothing is polled.
  const built = await generateWithPartsVision({ imagePath: prep.path, productId, tempDir, maxAttempts });
  rawGlb = built.glb;
  partsDoc = built.parts;
+ }
+
+ // TRELLIS.2 writes WebP textures behind EXT_texture_webp. Chrome decodes those; the AR
+ // viewers on a phone may not, and show a plain untextured model. Re-encode before anything
+ // else looks at the file, so every viewer gets PNG or JPEG.
+ if (provider !== 'parts') {
+ try {
+ const before = rawGlb.length;
+ const transcoded = await transcodeWebpTextures(rawGlb, { label: `product ${productId}` });
+ rawGlb = transcoded.glb;
+ if (transcoded.converted) {
+ console.log(
+ `[model-generation] product ${productId}: ${transcoded.converted} WebP texture(s) re-encoded, ${Math.round(before / 1024)}KB -> ${Math.round(rawGlb.length / 1024)}KB`
+ );
+ }
+ } catch (err) {
+ console.warn(`[model-generation] product ${productId}: WebP transcode skipped (${err.message})`);
+ }
  }
 
  // The InstantMesh export carries vertex colours only, which phone AR viewers ignore

@@ -85,3 +85,35 @@ Do it deliberately, with the seller's products in front of you, and keep it behi
   `git commit -F`.
 - `MODEL_PHOTO_PROJECT` is not set in production. The code reads it as `off` when absent,
   so the photo mesh is inert: every product builds with the plain parts path.
+
+## 26 December 2026: the generator changed to TRELLIS.2
+
+The reconstruction model is now TRELLIS.2, called through the community Space
+`suvadityamuk/trellis2-cuda`, and InstantMesh is the fallback behind it.
+
+- **Why.** On the site's own two hard photos, TRELLIS.2 reconstructs what the photo shows:
+  the desk with an open side, a drawer front, the wood top and the books on it; the chair
+  with its headrest, mesh back, arms, gas lift and five-star base with casters. InstantMesh
+  gave a melted slab for the desk and failed the chair outright. One run: 11.5-11.7s, a
+  5.3MB GLB, 145k faces, a 1024 texture.
+- **How it is called.** `/cuda_only` with `(image, seed, randomize, faces, texture)`,
+  `faces=150000`, `texture="1024"`, the GLB at output index 1. Same `@gradio/client`
+  pattern as InstantMesh.
+- **What it is fed.** The cut-out, not the raw photo. TRELLIS.2 reconstructs whatever the
+  image contains, so a photo with a floor in it comes back with the floor modelled.
+  `removeBackground` produces the cut-out for this path even when `MODEL_CUTOUT` is off.
+- **The chain.** `MODEL_PROVIDER` (default `trellis2`) then `MODEL_PROVIDER_FALLBACKS`
+  (default `instantmesh`), then the parts builder. One product takes one slot from the daily
+  ledger whatever happens inside the chain, so a flaky Space cannot spend the day. TRIES:
+  TRELLIS.2 two attempts (12s each), InstantMesh three (60s each).
+- **WebP.** TRELLIS.2 writes its texture as WebP behind `EXT_texture_webp`. Chrome decodes
+  that; phone AR viewers may not, and draw a plain white model. `glbWebp.service.js`
+  re-encodes every WebP image to JPEG (PNG when there is alpha) and drops the extension
+  before anything else touches the file.
+- **Verified without spending a run.** A GLB carrying a WebP texture, both with and without
+  the extension, comes out with no WebP left, the same triangle count, the same material
+  count, and a JPEG texture of the same dimensions; a GLB with nothing to do is returned
+  byte-identical. Through the rest of the chain (transcode, Draco, store) the model renders
+  in the product page's viewer identically to the PNG-textured control.
+- **Still unverified.** A live TRELLIS.2 run from this deployment: the free account's GPU
+  allowance for the night was spent on the runs that produced the two reference models.
