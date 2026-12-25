@@ -23,6 +23,7 @@ import {
 import {
   bakeVertexColorsToTexture,
   ensureDisplayableMaterial,
+  hasOwnMaterials,
   hasTextureImage,
   isDracoCompressed,
 } from './glbTexture.service.js';
@@ -55,7 +56,15 @@ async function repairOne(product) {
   }
 
   let next = original;
-  if (!textured) {
+  if (!textured && hasOwnMaterials(original)) {
+    // A parts-built model: the assembler wrote one material per part and there are no
+    // vertex colours. Baking it would throw for a file that is already right, so it is
+    // left exactly as it is - only the compression below applies.
+    console.log(
+      `[model-repair] ${product.id} "${product.name}": parts model with its own materials, no bake needed`
+    );
+    product.modelBakedAt = new Date();
+  } else if (!textured) {
     try {
       next = bakeVertexColorsToTexture(original, {
         textureSize: Number(process.env.GLB_TEXTURE_SIZE || 2048),

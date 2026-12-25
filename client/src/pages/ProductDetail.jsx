@@ -93,6 +93,11 @@ export default function ProductDetail() {
                   ar
                   ar-modes="webxr scene-viewer quick-look"
                   camera-controls
+                  environment-image="neutral"
+                  exposure="1.1"
+                  shadow-intensity="0.7"
+                  shadow-softness="0.8"
+                  camera-orbit="35deg 72deg 105%"
                   poster={assetUrl(product.imageUrl)}
                   style={{ width: '100%', height: '100%' }}
                 >

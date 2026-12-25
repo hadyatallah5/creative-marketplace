@@ -498,6 +498,34 @@ function decimateMesh(mesh, targetTriangles) {
 /**
  * True when the GLB already carries Draco-compressed geometry.
  */
+/**
+ * True when this GLB carries its colour in its materials instead of a texture or COLOR_0.
+ *
+ * A parts-built model is exactly that: the assembler writes one material per (colour,
+ * finish) pair and no vertex colours at all. It must never be sent to the vertex-colour
+ * bake - there is nothing to bake, and the bake's failure used to send it down a path
+ * that logged "bake failed" for a model that was already correct.
+ */
+export function hasOwnMaterials(glbBuffer) {
+  try {
+    const { json } = parseGlb(glbBuffer);
+    if (json.images?.length || json.textures?.length) return false;
+    const materials = json.materials || [];
+    if (materials.length === 0) return false;
+    const hasColour = materials.some((m) => {
+      const f = m?.pbrMetallicRoughness?.baseColorFactor;
+      return Array.isArray(f) && f.length >= 3;
+    });
+    if (!hasColour) return false;
+    const usesVertexColour = (json.meshes || []).some((mesh) =>
+      (mesh.primitives || []).some((primitive) => primitive.attributes?.COLOR_0 !== undefined)
+    );
+    return !usesVertexColour;
+  } catch {
+    return false;
+  }
+}
+
 export function isDracoCompressed(glbBuffer) {
   try {
     const { json } = parseGlb(glbBuffer);
