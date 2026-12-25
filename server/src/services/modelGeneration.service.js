@@ -204,9 +204,12 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  const imagePath = await storedFileToTemp(imageFilename, path.join(tempDir, imageFilename));
 
  let rawGlb;
+ let partsDoc = null;
  if (PROVIDER === 'parts') {
  // No Space is involved, so nothing is connected and nothing is polled.
- rawGlb = await generateWithPartsVision({ imagePath, productId, tempDir });
+ const built = await generateWithPartsVision({ imagePath, productId, tempDir });
+ rawGlb = built.glb;
+ partsDoc = built.parts;
  } else if (PROVIDER === 'hunyuan3d') {
  const app = await withTimeout(Client.connect(spaceId, { token: process.env.HF_TOKEN }), 'Connecting to the Space');
  const extraViews = await stageViews(views, tempDir);
@@ -276,7 +279,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
 
  // iOS Quick Look needs no USDZ: model-viewer generates one from the GLB on the fly.
- return { modelUrl: `/uploads/${modelFilename}`, modelUrlIos: null };
+ return { modelUrl: `/uploads/${modelFilename}`, modelUrlIos: null, parts: partsDoc };
 }
 
 /**
@@ -297,7 +300,7 @@ async function generateWithPartsVision({ imagePath, productId, tempDir }) {
  `(${manifest.boxes} boxes, ${manifest.drawer_fronts} drawer fronts, ${manifest.pulls} pulls) -> ` +
  `${manifest.triangles} triangles${manifest.warnings.length ? `, warnings: ${manifest.warnings.join('; ')}` : ''}`
  );
- return fs.readFile(outPath);
+ return { glb: await fs.readFile(outPath), parts };
 }
 
 /**
@@ -326,6 +329,7 @@ export function enqueueModelGeneration(productId) {
  modelUrlIos: result.modelUrlIos ?? null,
  modelStatus: 'ready',
  modelError: null,
+ ...(result.parts ? { parts: result.parts } : {}),
  });
  console.log(`[model-generation] product ${productId} ready: ${result.modelUrl}`);
  } catch (err) {

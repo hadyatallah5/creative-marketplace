@@ -38,6 +38,11 @@ const productSchema = new mongoose.Schema(
     // uncompressed, which is how the boot migration finds files written before Draco.
     modelCompressedAt: { type: Date, default: null },
 
+    // The placed-parts list the vision model returned for this product, kept verbatim.
+    // It is the only record of what the description step saw, so a complaint about a
+    // model can be traced back to a bad description or a bad assembly.
+    parts: { type: mongoose.Schema.Types.Mixed, default: null },
+
     // Hidden listings stay in the seller's own dashboard but never appear in the shop.
     hidden: { type: Boolean, default: false, index: true },
 

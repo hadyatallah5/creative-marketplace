@@ -75,6 +75,9 @@ export default function SellerDashboard() {
   const [viewFiles, setViewFiles] = useState([]);
   const [model, setModel] = useState(null);
   const [products, setProducts] = useState([]);
+  // Which product's vision parts list is expanded. The parts JSON is what the
+  // description step saw, so it is the first thing to check when a model reads wrong.
+  const [openParts, setOpenParts] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -394,6 +397,15 @@ export default function SellerDashboard() {
                       Regenerate 3D
                     </button>
                   )}
+                  {product.parts && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setOpenParts(openParts === product.id ? null : product.id)}
+                    >
+                      {openParts === product.id ? 'Hide parts' : 'Parts'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -417,6 +429,10 @@ export default function SellerDashboard() {
                   </button>
                 </div>
               </div>
+
+              {openParts === product.id && product.parts && (
+                <pre className="parts-json">{JSON.stringify(product.parts, null, 1)}</pre>
+              )}
 
               {editing?.id === product.id && (
                 <form className="form edit-form" onSubmit={handleEditSubmit}>

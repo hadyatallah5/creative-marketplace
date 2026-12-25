@@ -991,6 +991,20 @@ input[type='file']::file-selector-button {
   color: var(--warn-ink);
 }
 
+.parts-json {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  direction: ltr;
+  text-align: left;
+}
+
 .pill-hidden {
   background: #2b2b2b;
   color: #f4f4f4;

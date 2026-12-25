@@ -73,7 +73,9 @@ export async function getProduct(req, res, next) {
 export async function listMyProducts(req, res, next) {
   try {
     const products = await Product.find({ seller: req.user._id }).sort({ createdAt: -1 });
-    res.json({ products: products.map(toPublicJSON) });
+    // The seller also gets the parts list the vision step returned, so a model that
+    // reads wrong can be traced back to its description.
+    res.json({ products: products.map((p) => ({ ...toPublicJSON(p), parts: p.parts || null })) });
   } catch (err) {
     next(err);
   }
