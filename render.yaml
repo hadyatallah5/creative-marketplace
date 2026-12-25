@@ -25,3 +25,10 @@ services:
         value: 1024
       - key: MODEL_GENERATION_TIMEOUT_MS
         value: "300000"
+      # Flatten the background of a product photo onto white before the vision step.
+      # Bounded by a hard deadline and fail-safe: a photo whose border is not one
+      # colour keeps its original. See server/src/services/photoPrep.service.js.
+      - key: MODEL_CUTOUT
+        value: "on"
+      - key: MODEL_CUTOUT_TIMEOUT_MS
+        value: "4000"
