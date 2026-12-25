@@ -7,6 +7,7 @@ const STATUS_LABEL = {
   pending: 'Preparing 3D model...',
   processing: 'Preparing 3D model...',
   failed: '3D model unavailable',
+  deferred: '3D model coming soon',
 };
 
 export default function ProductDetail() {

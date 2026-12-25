@@ -16,6 +16,8 @@ const STATUS_TEXT = {
   processing: 'generating 3D model',
   ready: '3D ready',
   failed: '3D failed',
+  // Out of free model requests for today. Not a failure: nothing was spent on it.
+  deferred: 'waiting for tomorrow',
 };
 
 
@@ -384,6 +386,9 @@ export default function SellerDashboard() {
                     </span>
                     {product.hidden && <span className="pill pill-hidden">Hidden</span>}
                   </span>
+                  {product.modelStatus === 'failed' && product.modelError && (
+                    <span className="seller-error">{product.modelError}</span>
+                  )}
                 </div>
 
                 <div className="row-actions">

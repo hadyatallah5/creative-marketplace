@@ -19,6 +19,15 @@ globalThis.fetch = async (url, opts) => {
   const bytes = Math.round((image.length * 3) / 4 / 1024);
   calls.push({ url, model: body.model, imageKB: bytes, promptChars: body.messages[0].content[0].text.length });
 
+  // The quota read is not a model call: answer it with what OpenRouter's key endpoint
+  // returns, so the test also covers "the account has requests left".
+  if (String(url).includes('/key')) {
+    return new Response(
+      JSON.stringify({ data: { is_free_tier: true, free_model_daily_requests: { used: 4, limit: 50, remaining: 46 } } }),
+      { status: 200 }
+    );
+  }
+
   if (String(url).includes('openrouter')) {
     openrouterCalls += 1;
     if (openrouterCalls === 1) {
@@ -32,7 +41,7 @@ globalThis.fetch = async (url, opts) => {
 };
 
 const { describeProduct } = await import('../src/services/visionParts.service.js');
-const out = await describeProduct({ imagePath: '/workspace/creative-desk-backup/black_photo.jpg' });
+const out = await describeProduct({ imagePath: new URL('../public/demo/astronaut-poster.png', import.meta.url).pathname });
 
 console.log('provider that answered:', out.provider, '| model:', out.model);
 console.log('parts returned:', out.parts.parts.length);

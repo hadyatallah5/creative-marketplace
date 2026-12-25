@@ -34,6 +34,44 @@ const GROQ_MODELS = (
 const BUDGET_MS = Number(process.env.VISION_BUDGET_MS || 12 * 60 * 1000);
 const MAX_ATTEMPTS = Math.max(1, Number(process.env.VISION_ATTEMPTS || 10));
 const CALL_TIMEOUT_MS = Number(process.env.VISION_TIMEOUT_MS || 60000);
+// A build that cannot afford its retries is not worth starting: the free pool refuses in
+// bursts, so the first call often fails and the value is in the retries behind it.
+const MIN_REMAINING = Math.max(0, Number(process.env.VISION_MIN_REMAINING || 3));
+const QUOTA_URL = 'https://openrouter.ai/api/v1/key';
+
+/**
+ * Out of free requests for today. This is our problem, not the photo's: the product is
+ * parked rather than failed, and the seller is told to come back tomorrow.
+ */
+export class QuotaExhaustedError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'QuotaExhaustedError';
+  }
+}
+
+/**
+ * Free model requests left today, read from OpenRouter's own key endpoint, or null when
+ * it cannot be read (no key, network trouble) - in which case the build just goes ahead.
+ * The endpoint answers, for this account:
+ * {"is_free_tier":true,"free_model_daily_requests":{"used":8,"limit":50,"remaining":42}}
+ */
+export async function freeQuotaRemaining(provider) {
+  if (!provider?.apiKey || provider.name !== 'openrouter') return null;
+  try {
+    const res = await fetch(QUOTA_URL, {
+      headers: { Authorization: `Bearer ${provider.apiKey}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    const data = body?.data ?? body;
+    const remaining = data?.free_model_daily_requests?.remaining;
+    return typeof remaining === 'number' ? remaining : null;
+  } catch {
+    return null;
+  }
+}
 
 export const PARTS_PROMPT = `You are looking at a photo of one piece of furniture. Describe it as a placed-parts list so a program can build a 3D model from your description alone.
 
@@ -204,6 +242,16 @@ export async function describeProduct({ imagePath }) {
   let level = 0;
   let payload = await buildPayload(imagePath, level);
 
+  // What is left of today's free requests. Read once, then counted down locally so a
+  // build stops when the account is out instead of spending the seller's whole day.
+  let quota = await freeQuotaRemaining(providers[0]);
+  console.log(`[vision-parts] free requests left today before this build: ${quota === null ? 'unknown' : quota}`);
+  if (quota !== null && quota < MIN_REMAINING) {
+    throw new QuotaExhaustedError(
+      `The free model pool is used up for today (${quota} request(s) left, a build needs at least ${MIN_REMAINING}). Try again tomorrow.`
+    );
+  }
+
   while (attempt < MAX_ATTEMPTS && Date.now() - started < BUDGET_MS) {
     const provider = providers[attempt % providers.length];
     const model = provider.models[Math.floor(attempt / providers.length) % provider.models.length];
@@ -215,6 +263,14 @@ export async function describeProduct({ imagePath }) {
     }
 
     failures.push({ provider: provider.name, model, error: out.error });
+    if (quota !== null) {
+      quota -= 1;
+      if (quota <= 0) {
+        throw new QuotaExhaustedError(
+          'The free model pool ran out during this build (no requests left today). Try again tomorrow.'
+        );
+      }
+    }
     console.warn(
       `[vision-parts] attempt ${attempt}/${MAX_ATTEMPTS} ${provider.name}/${model} failed after ` +
         `${Math.round((Date.now() - started) / 1000)}s: ${out.error}`

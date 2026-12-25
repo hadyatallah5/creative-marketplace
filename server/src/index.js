@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { createApp } from './app.js';
 import { connectDb } from './config/db.js';
 import { repairStoredModels } from './services/modelRepair.service.js';
+import { startModelRecovery } from './services/modelRecovery.service.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/marketplace';
@@ -27,6 +28,11 @@ async function start() {
     repairStoredModels().catch((err) => {
       console.error('[model-repair] skipped:', err.message);
     });
+    // A generation job lives in this process's memory, so a product whose claim stopped
+    // being refreshed belongs to an instance that is gone. Re-enqueue it from its stored
+    // photo, at boot and then on a timer, so a restart costs the seller a wait rather
+    // than a dead listing.
+    startModelRecovery();
   });
 }
 

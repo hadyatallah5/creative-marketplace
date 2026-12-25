@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed'];
+export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed', 'deferred'];
 
 const productSchema = new mongoose.Schema(
   {
@@ -29,6 +29,22 @@ const productSchema = new mongoose.Schema(
     // pending -> processing -> ready | failed. Buyers only get the AR button when ready.
     modelStatus: { type: String, enum: MODEL_STATUSES, default: 'pending', index: true },
     modelError: { type: String, default: null },
+
+    // How many times a generation job has been started for this product. The job lives in
+    // the server's memory, so a restart loses it; modelRecovery.service.js re-enqueues an
+    // interrupted product at boot and uses this counter to stop after a bounded number of
+    // attempts instead of retrying a product that cannot be built on every deploy.
+    modelAttempts: { type: Number, default: 0 },
+
+    // When the running job started. Diagnostic only: it is what tells a stuck product
+    // apart from one that is genuinely still working.
+    modelJobAt: { type: Date, default: null },
+
+    // The job that owns this product right now, and the last time it proved it was alive.
+    // One product gets one job: a second instance only takes the product over when the
+    // claim has stopped being refreshed, which means its process is gone.
+    modelClaimId: { type: String, default: null },
+    modelClaimAt: { type: Date, default: null, index: true },
 
     // When the stored GLB was last checked and given a real texture. Unset means never
     // checked, which is how the boot repair finds models made before the bake worked.

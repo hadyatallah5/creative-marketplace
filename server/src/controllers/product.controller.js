@@ -75,7 +75,14 @@ export async function listMyProducts(req, res, next) {
     const products = await Product.find({ seller: req.user._id }).sort({ createdAt: -1 });
     // The seller also gets the parts list the vision step returned, so a model that
     // reads wrong can be traced back to its description.
-    res.json({ products: products.map((p) => ({ ...toPublicJSON(p), parts: p.parts || null })) });
+    res.json({
+      products: products.map((p) => ({
+        ...toPublicJSON(p),
+        // The reason a generation failed is for its own seller, never for buyers.
+        modelError: p.modelError || null,
+        parts: p.parts || null,
+      })),
+    });
   } catch (err) {
     next(err);
   }
@@ -127,7 +134,11 @@ export async function createProduct(req, res, next) {
       seller: req.user._id,
     });
 
-    if (!model) enqueueModelGeneration(product._id);
+    if (!model) {
+      enqueueModelGeneration(product._id).catch((err) =>
+        console.error('[model-generation] could not start a job:', err.message)
+      );
+    }
 
     res.status(201).json({ product: toPublicJSON(product) });
   } catch (err) {
@@ -175,16 +186,16 @@ export async function retryProductModel(req, res, next) {
     if (!product.seller.equals(req.user._id)) {
       return res.status(403).json({ error: 'You can only edit your own products' });
     }
-    if (product.modelStatus === 'ready' || product.modelStatus === 'processing') {
-      return res.status(409).json({ error: `Model is already ${product.modelStatus}` });
+    // Retry, and Regenerate 3D, are the same action: build this product's model again
+    // from the photo already stored on it. A ready model is replaced only here, by its
+    // own seller, and a product that already has a live job is left to that job.
+    const start = await enqueueModelGeneration(product._id, { allowReady: true });
+    if (!start.started) {
+      return res.status(409).json({ error: 'A model is already being built for this product' });
     }
 
-    product.modelStatus = 'pending';
-    product.modelError = null;
-    await product.save();
-    enqueueModelGeneration(product._id);
-
-    res.json({ product: toPublicJSON(product) });
+    const fresh = await Product.findById(product._id);
+    res.json({ product: toPublicJSON(fresh) });
   } catch (err) {
     next(err);
   }
@@ -201,7 +212,7 @@ export async function updateProduct(req, res, next) {
       return res.status(403).json({ error: 'You can only edit your own products' });
     }
 
-    const { name, description, price } = req.body;
+    const { name, description, price, hidden } = req.body;
     const files = req.files || {};
     const image = files.image?.[0];
     const model = files.model?.[0];

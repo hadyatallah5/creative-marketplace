@@ -29,6 +29,7 @@
  * Set HF_TOKEN in the environment. Without it the job fails fast with a clear message
  * and the seller can still upload a .glb from the dashboard.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -304,40 +305,162 @@ async function generateWithPartsVision({ imagePath, productId, tempDir }) {
 }
 
 /**
- * Fire-and-forget job: marks the product processing, calls the provider, stores the
- * result. Never throws - failures land on the product as modelStatus 'failed' so the
- * buyer's page can show a disabled AR button instead of a broken one.
+ * One product, one job.
+ *
+ * The job lives in this process's memory, so nothing but the database can stop a second
+ * instance - or a second click - from starting a second copy of it. On 25 Dec one upload
+ * ran two full retry loops at once, about eighteen vision calls for one product against a
+ * fifty-a-day account, because both requests found the product eligible.
+ *
+ * So a job must claim the product before it does any work, in one atomic update: the
+ * claim only matches a product that is not already owned by a live job, and the claim id
+ * it writes is the only thing that may finish the product afterwards. A second instance
+ * finds the claim fresh and does nothing.
+ *
+ * modelClaimAt doubles as the job's heartbeat (see startModelRecovery): a claim that
+ * stops being refreshed belongs to a process that is gone, which is what lets a restart
+ * be recovered without guessing.
  */
-export function enqueueModelGeneration(productId) {
- setImmediate(async () => {
- try {
- const product = await Product.findByIdAndUpdate(
- productId,
- { modelStatus: 'processing', modelError: null },
- { new: true }
- );
- if (!product) return;
+const CLAIM_STALE_MS = Number(process.env.MODEL_CLAIM_STALE_MS || 90 * 1000);
+const HEARTBEAT_MS = Number(process.env.MODEL_HEARTBEAT_MS || 30 * 1000);
 
- const result = await generateModelFromImage({
- imageUrl: product.imageUrl,
- productId: String(product._id),
- views: product.views,
- });
+export const DEFERRED_MESSAGE =
+  'The free model pool is used up for today, so this build was not started. Try again tomorrow.';
 
- await Product.findByIdAndUpdate(productId, {
- modelUrl: result.modelUrl,
- modelUrlIos: result.modelUrlIos ?? null,
- modelStatus: 'ready',
- modelError: null,
- ...(result.parts ? { parts: result.parts } : {}),
- });
- console.log(`[model-generation] product ${productId} ready: ${result.modelUrl}`);
- } catch (err) {
- await Product.findByIdAndUpdate(productId, {
- modelStatus: 'failed',
- modelError: String(err.message || err).slice(0, MAX_ERROR_LENGTH),
- });
- console.warn(`[model-generation] product ${productId} failed: ${err.message}`);
- }
- });
+/** Statuses a fresh job may take over. A ready model is only rebuilt when asked for. */
+function claimableStatuses(allowReady) {
+  return allowReady ? ['pending', 'failed', 'deferred', 'ready'] : ['pending', 'failed', 'deferred'];
+}
+
+/**
+ * The filter that decides whether a job may take a product over. One atomic update against
+ * this filter is what keeps one product to one job: a product that already has a live job
+ * does not match, so the second attempt writes nothing.
+ *
+ * @param {{ productId: string, allowReady?: boolean, now?: Date, staleMs?: number }} input
+ */
+export function claimFilter({ productId, allowReady = false, now = new Date(), staleMs = CLAIM_STALE_MS }) {
+  const staleBefore = new Date(now.getTime() - staleMs);
+  return {
+    _id: productId,
+    $or: [
+      { modelStatus: { $in: claimableStatuses(allowReady) } },
+      // A claim nobody is refreshing: its process died (restart, deploy, crash).
+      { modelStatus: 'processing', modelClaimAt: null },
+      { modelStatus: 'processing', modelClaimAt: { $lt: staleBefore } },
+    ],
+  };
+}
+
+/**
+ * Claim the product and start one job for it.
+ *
+ * @param {string} productId
+ * @param {{ allowReady?: boolean, ProductModel?: object, run?: Function }} [options]
+ * allowReady lets a seller regenerate a model that is already built; nothing else may
+ * replace a ready model. ProductModel and run exist so the claim rules can be tested
+ * offline (scripts/claim-selftest.mjs) without a database or a model call.
+ * @returns {Promise<{started: boolean, claimId?: string, reason?: string}>}
+ */
+export async function enqueueModelGeneration(
+  productId,
+  { allowReady = false, ProductModel = Product, run = runGeneration } = {}
+) {
+  const claimId = randomUUID();
+  const now = new Date();
+
+  const claimed = await ProductModel.findOneAndUpdate(
+    claimFilter({ productId, allowReady, now }),
+    {
+      $set: {
+        modelStatus: 'processing',
+        modelError: null,
+        modelJobAt: now,
+        modelClaimId: claimId,
+        modelClaimAt: now,
+      },
+      $inc: { modelAttempts: 1 },
+    },
+    { new: true }
+  );
+
+  if (!claimed) {
+    console.warn(`[model-generation] product ${productId}: a live job already owns this product, not starting a second`);
+    return { started: false, reason: 'busy' };
+  }
+
+  setImmediate(() => {
+    run(String(productId), claimId).catch((err) => {
+      console.error(`[model-generation] product ${productId}: job crashed: ${err.message}`);
+    });
+  });
+
+  return { started: true, claimId };
+}
+
+/**
+ * The job itself. Owns the product only while its claim is the one stored on the product,
+ * so a job that was replaced can never overwrite the result of the job that replaced it.
+ */
+async function runGeneration(productId, claimId) {
+  const owns = { _id: productId, modelClaimId: claimId };
+
+  // Refresh the claim while the job runs. A restart stops this timer, which is how the
+  // next instance tells an abandoned job from one that is still working.
+  const heartbeat = setInterval(() => {
+    Product.updateOne(owns, { $set: { modelClaimAt: new Date() } }).catch(() => {});
+  }, HEARTBEAT_MS);
+  if (typeof heartbeat.unref === 'function') heartbeat.unref();
+
+  const finish = async (update, { countAttempt = true } = {}) => {
+    const written = await Product.findOneAndUpdate(
+      owns,
+      {
+        $set: { ...update, modelClaimId: null, modelClaimAt: null },
+        ...(countAttempt ? {} : { $inc: { modelAttempts: -1 } }),
+      },
+      { new: true }
+    );
+    if (!written) {
+      console.warn(`[model-generation] product ${productId}: claim ${claimId} was replaced; result discarded`);
+    }
+    return written;
+  };
+
+  try {
+    const product = await Product.findById(productId);
+    if (!product) {
+      clearInterval(heartbeat);
+      return;
+    }
+
+    const result = await generateModelFromImage({
+      imageUrl: product.imageUrl,
+      productId: String(product._id),
+      views: product.views,
+    });
+
+    await finish({
+      modelUrl: result.modelUrl,
+      modelUrlIos: result.modelUrlIos ?? null,
+      modelStatus: 'ready',
+      modelError: null,
+      ...(result.parts ? { parts: result.parts } : {}),
+    });
+    console.log(`[model-generation] product ${productId} ready: ${result.modelUrl}`);
+  } catch (err) {
+    // Out of free requests is not the product's fault: it is parked, not failed, and it
+    // does not spend one of the product's attempts.
+    const deferred = err?.name === 'QuotaExhaustedError';
+    await finish(
+      {
+        modelStatus: deferred ? 'deferred' : 'failed',
+        modelError: String(err.message || err).slice(0, MAX_ERROR_LENGTH),
+      },
+      { countAttempt: !deferred }
+    );
+    console.warn(`[model-generation] product ${productId} ${deferred ? 'deferred' : 'failed'}: ${err.message}`);
+  } finally {
+    clearInterval(heartbeat);
+  }
 }

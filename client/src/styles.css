@@ -962,6 +962,15 @@ input[type='file']::file-selector-button {
   color: var(--muted);
 }
 
+/* Why a generation failed, so "3D failed" is never the whole answer. */
+.seller-error {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #b4453a;
+}
+
 .seller-price {
   font-weight: 700;
   color: var(--sky-700);
@@ -1052,6 +1061,12 @@ input[type='file']::file-selector-button {
 .pill-failed {
   background: var(--bad-bg);
   color: var(--bad-ink);
+}
+
+/* Parked because the free model pool is out for today; nothing went wrong with the photo. */
+.pill-deferred {
+  background: #eef1f6;
+  color: #4b5563;
 }
 
 .row-actions {
