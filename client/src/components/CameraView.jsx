@@ -15,6 +15,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  */
 const MIN_RADIUS = 60;
 const MAX_RADIUS = 240;
+// The polar angle: 90 is eye level, below 90 looks down, above 90 looks up from under the
+// floor. Keep it in a narrow band around the horizon so the chair always stands on its legs
+// and no gesture, button or sensor reading can turn it upside down.
+const MIN_POLAR = 76;
+const MAX_POLAR = 92;
+const clampPolar = (value) => Math.max(MIN_POLAR, Math.min(MAX_POLAR, value));
 
 export default function CameraView({ src, poster, name, onClose, onUnavailable }) {
   const videoRef = useRef(null);
@@ -28,6 +34,9 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
   const radius = useRef(105);
 
   const apply = useCallback(() => {
+    // One choke point: every path (drag, pinch, sensor, buttons) ends here, so the clamp
+    // cannot be bypassed by whichever input arrives last.
+    pitch.current = clampPolar(pitch.current);
     const viewer = viewerRef.current;
     const value = `${yaw.current.toFixed(1)}deg ${pitch.current.toFixed(1)}deg ${radius.current.toFixed(1)}%`;
     if (viewer) viewer.setAttribute('camera-orbit', value);
@@ -91,7 +100,8 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
       if (delta < -180) delta += 360;
       yaw.current = 35 - delta - screenAngle;
       if (beta !== null && beta !== undefined) {
-        pitch.current = Math.max(45, Math.min(95, 78 - ((beta - base.beta) * 0.5)));
+        // Only a nudge of tilt from the sensor: the turn is what should read.
+        pitch.current = clampPolar(78 - ((beta - base.beta) * 0.15));
       }
       setSensor(`events ${seen}, alpha ${alpha.toFixed(0)} beta ${beta === null || beta === undefined ? 'null' : beta.toFixed(0)}`);
       apply();
@@ -138,8 +148,9 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         return;
       }
       if (!last) return;
-      yaw.current -= (event.clientX - last.x) * 0.4;
-      pitch.current = Math.max(45, Math.min(95, pitch.current - (event.clientY - last.y) * 0.3));
+      // Sideways is the turn; up and down only nudges the tilt inside the band.
+      yaw.current -= (event.clientX - last.x) * 0.5;
+      pitch.current = clampPolar(pitch.current - (event.clientY - last.y) * 0.12);
       last = { x: event.clientX, y: event.clientY };
       apply();
     }
@@ -164,6 +175,7 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
 
   const nudge = (dyaw = 0, dradius = 0) => {
     yaw.current += dyaw;
+    pitch.current = clampPolar(pitch.current);
     radius.current = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius.current + dradius));
     apply();
   };
