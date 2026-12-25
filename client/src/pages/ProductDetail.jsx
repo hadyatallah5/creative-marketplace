@@ -17,11 +17,19 @@ const STATUS_LABEL = {
  * intent hands the model to Google's own viewer, which is the app that actually draws AR.
  * model-viewer's activateAR() is kept for iOS Quick Look, where it works.
  */
+/**
+ * Google's documented link form. Chrome on Android routes this to Scene Viewer through
+ * App Links, which is the path a plain web link takes, so it is tried before the intent.
+ */
+function sceneViewerUrl(modelUrl, mode = 'ar_preferred') {
+  return `https://arvr.google.com/scene-viewer/1.0?file=${encodeURIComponent(modelUrl)}&mode=${mode}`;
+}
+
 function sceneViewerIntent(modelUrl, fallbackUrl) {
   const file = encodeURIComponent(modelUrl);
   const fallback = encodeURIComponent(fallbackUrl || modelUrl);
   return (
-    `intent://arvr.google.com/scene-viewer/1.0?file=${file}&mode=ar_preferred` +
+    `intent://arvr.google.com/scene-viewer/1.0?file=${file}&mode=ar_only` +
     `#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;` +
     `S.browser_fallback_url=${fallback};end;`
   );
@@ -29,7 +37,7 @@ function sceneViewerIntent(modelUrl, fallbackUrl) {
 
 // Bumped whenever the AR path changes: a diagnostic screenshot has to say which build it
 // came from, or two people argue about a page that no longer exists.
-const AR_BUILD = 'ar-4 scene-viewer intent + session log';
+const AR_BUILD = 'ar-5 link, then intent (ar_only), then activateAR';
 
 export default function ProductDetail() {
   const { id } = useParams();
@@ -179,19 +187,29 @@ export default function ProductDetail() {
                 setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} tap received (${android ? 'android' : 'not android'})`]);
                 try {
                   if (android && glb) {
-                    // Hand the model straight to Google's viewer, inside the gesture.
-                    const intent = sceneViewerIntent(glb, window.location.href);
-                    setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} firing scene-viewer intent`]);
-                    window.location.href = intent;
-                    // If the intent never leaves the page, fall back to the viewer's own
-                    // launch rather than leaving him on a page that did nothing.
+                    // Three ways in, tried in the order Google documents them for the web:
+                    // the link form first, then the explicit intent, then the viewer's own
+                    // launch. Each step is logged, so a screenshot says how far it got.
+                    const step = (text) =>
+                      setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} ${text}`]);
+                    const stillHere = () => document.visibilityState === 'visible';
+
+                    step('opening scene-viewer link');
+                    window.location.href = sceneViewerUrl(glb);
                     window.setTimeout(() => {
-                      if (document.visibilityState !== 'visible') return;
-                      const v = viewerRef.current;
-                      if (v && typeof v.activateAR === 'function' && v.canActivateAR) {
-                        setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} intent did not open; trying activateAR`]);
-                        v.activateAR();
-                      }
+                      if (!stillHere()) return;
+                      step('link did not open; firing intent (ar_only)');
+                      window.location.href = sceneViewerIntent(glb, window.location.href);
+                      window.setTimeout(() => {
+                        if (!stillHere()) return;
+                        const v = viewerRef.current;
+                        if (v && typeof v.activateAR === 'function' && v.canActivateAR) {
+                          step('intent did not open; trying activateAR');
+                          v.activateAR();
+                        } else {
+                          step('no AR path left on this device');
+                        }
+                      }, 2500);
                     }, 2500);
                     return;
                   }
@@ -260,7 +278,9 @@ export default function ProductDetail() {
   `error: ${arError || 'none'}`,
   `log: ${arLog.length ? arLog.join(' | ') : 'nothing yet'}`,
   `android: ${/android/i.test(navigator.userAgent)}`,
-  `scene viewer intent the button fires:`,
+  `scene-viewer link tried first:`,
+  `${sceneViewerUrl(glb || '')}`,
+  `scene-viewer intent tried second:`,
   `${sceneViewerIntent(glb || '', typeof window !== 'undefined' ? window.location.href : '')}`,
 ].join('\n')}
                 </pre>
