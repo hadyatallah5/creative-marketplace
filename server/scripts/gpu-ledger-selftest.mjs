@@ -27,7 +27,7 @@ check('the reset reads as 00:00 for him', clockIn(reset) === '00:00', clockIn(re
 const stated = parseReset('You have exceeded your free ZeroGPU quota (60s requested vs. 0s left). Try again in 11:13:53.', evening);
 check('the stated wait is believed', stated.toISOString() === '2026-12-26T06:43:53.000Z', stated.toISOString());
 const noWait = parseReset('You have exceeded your free ZeroGPU quota (60s requested vs. 0s left). Try again in 0:00:00.', evening);
-check('a zero wait falls back to local midnight', noWait.toISOString() === '2026-12-25T22:00:00.000Z', noWait.toISOString());
+check('a zero wait holds until ten in the morning', noWait.toISOString() === '2026-12-26T08:00:00.000Z', noWait.toISOString());
 
 const message = refusalMessage({ used: 2, budget: 2, resetsAt: reset });
 check('the refusal is a plain sentence', /Today's 2 real 3D generations are used/.test(message) && /after 00:00/.test(message), message);

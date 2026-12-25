@@ -72,6 +72,19 @@ export function nextMidnight(now = new Date()) {
 }
 
 /**
+ * When the Space gives no useful wait ("Try again in 0:00:00"), hold until ten in the
+ * morning rather than midnight: the free GPU window runs on its own clock, and a run at
+ * one minute past midnight has been refused every time it was tried.
+ */
+export function nextMorning(now = new Date(), hour = Number(process.env.GPU_RESET_HOUR || 10)) {
+  const [y, m, d] = dayKey(now).split('-').map(Number);
+  const offset = zoneOffsetMinutes(now);
+  const todayAt = new Date(Date.UTC(y, m - 1, d, hour, 0, 0) - offset * 60000);
+  if (todayAt.getTime() > now.getTime()) return todayAt;
+  return new Date(Date.UTC(y, m - 1, d + 1, hour, 0, 0) - offset * 60000);
+}
+
+/**
  * Read the wait out of the Space's own refusal ("Try again in 11:13:53"). That is the only
  * place the real reset time is stated, so when it is there we believe it over our guess.
  */
@@ -79,9 +92,11 @@ export function parseReset(message, now = new Date()) {
   const m = String(message || '').match(/try again in\s+(\d+):(\d{2}):(\d{2})/i);
   if (m) {
     const seconds = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
-    if (seconds > 0) return new Date(now.getTime() + seconds * 1000);
+    // A wait of minutes is not a real answer: the window it describes is the GPU pool's,
+    // and the runs after it were refused. Believe a wait of an hour or more.
+    if (seconds >= 3600) return new Date(now.getTime() + seconds * 1000);
   }
-  return nextMidnight(now);
+  return nextMorning(now);
 }
 
 export function clockIn(instant) {
