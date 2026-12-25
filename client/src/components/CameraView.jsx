@@ -6,18 +6,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * Android phones that are not ARCore-supported report WebXR and canActivateAR as available
  * and then never start a session, which reads as a dead button. This path does not ask the
  * system for AR at all: it opens the rear camera in the page and draws the same GLB over the
- * video. It is a presentation layer, not tracking.
+ * video. It is a presentation layer, not tracking, and it is inert until it is touched.
  *
  * Everything here drives the camera-orbit attribute directly instead of trusting the
- * viewer's defaults inside an overlay: one finger drags to rotate, two fingers pinch to
- * size, the phone's orientation turns the model, and there are on-screen buttons for all of
- * it so a live demo survives a sensor that never fires or a touch that never lands.
+ * viewer's defaults inside an overlay: one finger drags to place the product, two fingers
+ * pinch to size it, and the on-screen buttons turn it. The phone's own orientation is
+ * deliberately not read: the model must sit still in the room unless he touches the screen,
+ * and a model that sways whenever the hand holding the phone moves is worse than no motion
+ * at all.
  */
 const MIN_RADIUS = 60;
 const MAX_RADIUS = 240;
 // The polar angle: 90 is eye level, below 90 looks down, above 90 looks up from under the
 // floor. Keep it in a narrow band around the horizon so the chair always stands on its legs
-// and no gesture, button or sensor reading can turn it upside down.
+// and no gesture or button can turn it upside down.
 const MIN_POLAR = 76;
 const MAX_POLAR = 92;
 const clampPolar = (value) => Math.max(MIN_POLAR, Math.min(MAX_POLAR, value));
@@ -26,7 +28,6 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
   const videoRef = useRef(null);
   const viewerRef = useRef(null);
   const [status, setStatus] = useState('starting');
-  const [sensor, setSensor] = useState('no events yet');
   const [orbitLabel, setOrbitLabel] = useState('35° 78° 105%');
 
   const yaw = useRef(35);
@@ -47,7 +48,7 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
   }, []);
 
   const apply = useCallback(() => {
-    // One choke point: every path (drag, pinch, sensor, buttons) ends here, so the clamp
+    // One choke point: every path (drag, pinch, buttons) ends here, so the clamp
     // cannot be bypassed by whichever input arrives last.
     pitch.current = clampPolar(pitch.current);
     const viewer = viewerRef.current;
@@ -89,48 +90,6 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     };
   }, [onUnavailable]);
 
-  // Orientation: relative to where the view opened, so the model holds its place.
-  useEffect(() => {
-    let base = null;
-    let seen = 0;
-    function onOrient(event) {
-      const alpha = event.alpha;
-      const beta = event.beta;
-      seen += 1;
-      if (alpha === null || alpha === undefined) {
-        setSensor(`events ${seen}, alpha null`);
-        return;
-      }
-      const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
-      if (base === null) {
-        base = { alpha, beta: beta ?? 0 };
-        setSensor(`events ${seen}, base set (alpha ${alpha.toFixed(0)})`);
-        return;
-      }
-      let delta = alpha - base.alpha;
-      // alpha wraps at 360: take the short way round.
-      if (delta > 180) delta -= 360;
-      if (delta < -180) delta += 360;
-      yaw.current = 35 - delta - screenAngle;
-      if (beta !== null && beta !== undefined) {
-        // Only a nudge of tilt from the sensor: the turn is what should read.
-        pitch.current = clampPolar(78 - ((beta - base.beta) * 0.15));
-      }
-      setSensor(`events ${seen}, alpha ${alpha.toFixed(0)} beta ${beta === null || beta === undefined ? 'null' : beta.toFixed(0)}`);
-      apply();
-    }
-    window.addEventListener('deviceorientationabsolute', onOrient, true);
-    window.addEventListener('deviceorientation', onOrient, true);
-    // iOS gates the sensor behind a permission prompt; Android does not need one.
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      DeviceOrientationEvent.requestPermission().catch(() => {});
-    }
-    return () => {
-      window.removeEventListener('deviceorientationabsolute', onOrient, true);
-      window.removeEventListener('deviceorientation', onOrient, true);
-    };
-  }, [apply]);
-
   // Touch and mouse: one pointer rotates, two pointers pinch.
   useEffect(() => {
     const surface = viewerRef.current;
@@ -161,8 +120,8 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         return;
       }
       if (!last) return;
-      // One finger puts the product where he wants it. Turning lives on the buttons and on
-      // the sensor, so a drag never changes the angle.
+      // One finger puts the product where he wants it. Turning lives on the buttons, so a
+      // drag never changes the angle.
       pos.current.x += event.clientX - last.x;
       pos.current.y += event.clientY - last.y;
       last = { x: event.clientX, y: event.clientY };
@@ -249,7 +208,7 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         </button>
       </div>
       <div className="cam-diag" dir="ltr">
-        {orbitLabel} · {sensor} · camera {status}
+        {orbitLabel} · camera {status}
       </div>
     </div>
   );
