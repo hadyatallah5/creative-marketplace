@@ -43,6 +43,40 @@ const FINISH = {
   paint: [0.4, 0.0],
 };
 
+/**
+ * The tight box around the product in the photo: every pixel that is not the white
+ * backdrop. Returns null when the photo has no clear subject (all one colour), so the
+ * caller keeps its own bounds.
+ */
+function subjectBounds(pixels) {
+  const { width, height, channels, data } = pixels;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * channels;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const light = Math.min(r, g, b) >= 238 && Math.max(r, g, b) - Math.min(r, g, b) <= 10;
+      if (light) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return null;
+  return {
+    u0: minX / width,
+    u1: (maxX + 1) / width,
+    v0: minY / height,
+    v1: (maxY + 1) / height,
+  };
+}
+
 function finishOf(word) {
   const key = String(word || '').trim().toLowerCase();
   if (Object.prototype.hasOwnProperty.call(FINISH, key)) return FINISH[key];
@@ -111,7 +145,7 @@ function pushTriangle(bucket, a, b, c, normal) {
  * @param {{cellCm?:number, maxTriangles?:number, minFaceArea?:number}} [options]
  * @returns {{buffer: Buffer, triangles: number, cellCm: number, photoTriangles: number}}
  */
-export function buildPhotoMesh(partsDoc, pixels, bounds, options = {}) {
+export function buildPhotoMesh(partsDoc, pixels, boundsIn, options = {}) {
   const maxTriangles = options.maxTriangles ?? 20000;
   const minFaceArea = options.minFaceArea ?? 220; // cm²: below this a face stays a plain quad
   const parts = (partsDoc.parts || []).filter((p) => p && p.box);
@@ -130,16 +164,36 @@ export function buildPhotoMesh(partsDoc, pixels, bounds, options = {}) {
   }
   const spanX = Math.max(1e-6, maxX - minX);
   const spanY = Math.max(1e-6, maxY - minY);
-  const px = (u, v) => {
+  const px = (u, v, fallback) => {
     const x = Math.min(pixels.width - 1, Math.max(0, Math.round(u * (pixels.width - 1))));
     const y = Math.min(pixels.height - 1, Math.max(0, Math.round(v * (pixels.height - 1))));
     const i = (y * pixels.width + x) * pixels.channels;
-    return [srgbToLinear(pixels.data[i]), srgbToLinear(pixels.data[i + 1]), srgbToLinear(pixels.data[i + 2])];
+    const r = pixels.data[i];
+    const g = pixels.data[i + 1];
+    const b = pixels.data[i + 2];
+    // The photo's backdrop is white, and a corner that lands on it would paint a white
+    // patch on a dark part. Those corners keep the part's own colour instead.
+    if (fallback && Math.min(r, g, b) >= 240 && Math.max(r, g, b) - Math.min(r, g, b) <= 10) return fallback;
+    return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
   };
+
+  // The bounds the caller found describe the photo's panel, and the panel usually carries a
+  // white margin. Map the grid onto the product itself instead: the tight box around every
+  // pixel that is not backdrop. Without this the outer edge of each face samples white.
+  const subject = subjectBounds(pixels);
+  const overlap = subject
+    ? {
+        u0: Math.max(boundsIn.u0, subject.u0),
+        u1: Math.min(boundsIn.u1, subject.u1),
+        v0: Math.max(boundsIn.v0, subject.v0),
+        v1: Math.min(boundsIn.v1, subject.v1),
+      }
+    : boundsIn;
+  const bounds = overlap.u1 - overlap.u0 > 0.02 && overlap.v1 - overlap.v0 > 0.02 ? overlap : boundsIn;
 
   // Stay inside the product: the bounds carry a little padding, and sampling it puts the
   // photo's white backdrop on the outer edge of every face.
-  const inset = options.inset ?? 0.04;
+  const inset = options.inset ?? 0.02;
   const iw = (bounds.u1 - bounds.u0) * inset;
   const ih = (bounds.v1 - bounds.v0) * inset;
   const sample = { u0: bounds.u0 + iw, u1: bounds.u1 - iw, v0: bounds.v0 + ih, v1: bounds.v1 - ih };
@@ -196,7 +250,7 @@ export function buildPhotoMesh(partsDoc, pixels, bounds, options = {}) {
           const yw = y[0] + (y[1] - y[0]) * (1 - t);
           const u = sample.u0 + ((xw - minX) / spanX) * (sample.u1 - sample.u0);
           const v = sample.v0 + (1 - (yw - minY) / spanY) * (sample.v1 - sample.v0);
-          return px(u, v);
+          return px(u, v, colour);
         };
 
         for (let i = 0; i < nx; i += 1) {
