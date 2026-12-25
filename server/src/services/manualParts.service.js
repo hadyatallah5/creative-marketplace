@@ -15,7 +15,8 @@ import { saveModelVersioned } from '../storage/gridfs.js';
 import { assembleToGlb } from './partsAssembler.js';
 import { compressGlb } from './glbCompress.service.js';
 import { projectPhotoOntoParts } from './glbTexture.service.js';
-import { photoObjectBounds } from './photoPrep.service.js';
+import { buildPhotoMesh } from './photoMesh.service.js';
+import { photoObjectBounds, photoPixels } from './photoPrep.service.js';
 import { openDownloadStreamByName } from '../storage/gridfs.js';
 
 export class PartsValidationError extends Error {
@@ -73,11 +74,41 @@ export async function buildModelFromParts({ productId, parts }) {
   let manifest;
   let modelFilename = null;
   try {
-    manifest = assembleToGlb(doc, outPath);
-    let glb = await fs.readFile(outPath);
+    // With the photo path on, the model is built with the photo in vertex colours: the
+    // visible faces are cut into a grid and each corner samples the photo. It replaces the
+    // plain assembler output entirely, so there is one code path to trust, not two.
+    let glb = null;
+    if ((process.env.MODEL_PHOTO_PROJECT || 'off').toLowerCase() === 'on') {
+      try {
+        const product = await Product.findById(productId).select('imageUrl').lean();
+        const filename = product?.imageUrl ? path.basename(product.imageUrl) : null;
+        if (filename) {
+          const chunks = [];
+          for await (const chunk of openDownloadStreamByName(filename)) chunks.push(chunk);
+          const photo = Buffer.concat(chunks);
+          const bounds = await photoObjectBounds(photo);
+          const pixels = await photoPixels(photo, 1400);
+          if (bounds && pixels) {
+            const mesh = buildPhotoMesh(doc, pixels, bounds, {
+              cellCm: Number(process.env.MODEL_PHOTO_CELL_CM || 2),
+              maxTriangles: Number(process.env.MODEL_PHOTO_MAX_TRIANGLES || 20000),
+            });
+            glb = mesh.buffer;
+            manifest = { parts: doc.parts.length, triangles: mesh.triangles, photoProjected: true };
+          }
+        }
+      } catch (err) {
+        console.warn(`[model-manual] product ${productId}: photo mesh skipped (${err.message})`);
+      }
+    }
+    if (!glb) {
+      manifest = assembleToGlb(doc, outPath);
+      glb = await fs.readFile(outPath);
+    }
     // Wear the photo: the parts give the planes, the seller's own photo gives the colour.
     // A box model alone never looks like a mesh chair; the same boxes wearing the photo do.
     try {
+      if (manifest.photoProjected) throw new Error('already wearing the photo');
       if ((process.env.MODEL_PHOTO_PROJECT || 'off').toLowerCase() === 'off') throw new Error('photo projection off');
       const product = await Product.findById(productId).select('imageUrl').lean();
       const filename = product?.imageUrl ? path.basename(product.imageUrl) : null;
