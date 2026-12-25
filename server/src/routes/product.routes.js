@@ -31,7 +31,7 @@ router.get('/generation/quota', requireAuth, requireRole('seller'), async (req, 
         remaining: state.remaining,
         spent: state.spent,
         resetsAt: state.resetsAt,
-        message: state.remaining > 0 ? null : refusalMessage(state),
+        message: state.remaining > 0 && !state.spent ? null : refusalMessage(state),
       },
     });
   } catch (err) {

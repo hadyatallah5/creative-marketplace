@@ -436,7 +436,7 @@ export default function SellerDashboard() {
                 <div className="row-actions">
                   {quota && (
                     <span className="seller-quota">
-                      {quota.remaining > 0
+                      {quota.remaining > 0 && !quota.spent
                         ? `Takes about twenty seconds and uses one of the ${quota.budget} real generations left today (${quota.used} of ${quota.budget} used).`
                         : `Today's real generations are used. This builds the fast version instead; real ones come back after ${new Date(quota.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`}
                     </span>
