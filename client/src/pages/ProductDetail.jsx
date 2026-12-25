@@ -200,7 +200,7 @@ export default function ProductDetail() {
               {ready
                 ? /android/i.test(navigator.userAgent)
                   ? modelLoaded
-                    ? 'شوف المنتج بالكاميرا'
+                    ? 'Android Product View'
                     : 'بنجهز الموديل...'
                   : !modelLoaded
                   ? 'Loading 3D...'
