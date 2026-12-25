@@ -37,6 +37,11 @@ export default function ProductDetail() {
   const [arStatus, setArStatus] = useState(null);
   // Android without ARCore: the camera view is the honest path, and it needs no system AR.
   const [cameraView, setCameraView] = useState(false);
+  // Which control this page offers. Exactly one of the three states is ever on screen:
+  // an Android phone gets the camera view, an iPhone gets Quick Look, everything else gets
+  // the plain 3D preview. Decided once, here, so no branch can disagree with another.
+  const isAndroid = /android/i.test(navigator.userAgent);
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   // ?diag=1 shows what this device actually reports about AR. It is never on for a buyer:
   // it exists so one screenshot from a phone that will not launch AR can settle the cause.
   const diag = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('diag') === '1';
@@ -198,7 +203,7 @@ export default function ProductDetail() {
               title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
             >
               {ready
-                ? /android/i.test(navigator.userAgent)
+                ? isAndroid
                   ? modelLoaded
                     ? 'Android Product View'
                     : 'بنجهز الموديل...'
@@ -206,7 +211,7 @@ export default function ProductDetail() {
                   ? 'Loading 3D...'
                   : arAvailable === false || arStatus === 'failed'
                     ? 'View 3D preview'
-                    : /iphone|ipad|ipod/i.test(navigator.userAgent)
+                    : isIos
                       ? 'iPhone Product View'
                       : 'View in your room'
                 : arLabel}
@@ -215,20 +220,16 @@ export default function ProductDetail() {
 
           {ready && (
             <div className="ar-panel">
-              {/* One viewer covers both platforms. On Android the Arabic button above opens
-                  the camera view, so the viewer's own AR button is switched off: two doors to
-                  the same room confuse a demo. On iOS the viewer's Quick Look button stays. */}
-              <div
-                className={
-                  /android/i.test(navigator.userAgent) ? 'ar-viewer ar-viewer-one-button' : 'ar-viewer'
-                }
-              >
+              {/* One viewer covers both platforms, with exactly one control each: Android's
+                  is the camera button above, so AR is off here and the viewer renders no AR
+                  button of its own; iPhone's is the slotted button, wired to Quick Look. */}
+              <div className={isAndroid ? 'ar-viewer ar-viewer-one-button' : 'ar-viewer'}>
                 <model-viewer
                   ref={viewerRef}
                   src={glb}
                   ios-src={usdz || undefined}
                   alt={product.name}
-                  ar
+                  ar={!isAndroid}
                   ar-modes="webxr scene-viewer quick-look"
                   camera-controls
                   environment-image="neutral"
@@ -239,15 +240,15 @@ export default function ProductDetail() {
                   poster={assetUrl(product.imageUrl)}
                   style={{ width: '100%', height: '100%' }}
                 >
-                  <button slot="ar-button" className="ar-button">
-                    {/* The viewer wires this button to Quick Look itself, and hides it when
-                        this device cannot open AR. Android never sees it (CSS hides it, the
-                        Arabic path is the camera button above), so the name only has to be
-                        right for an iPhone and for a desktop that can really open AR. */}
-                    {/iphone|ipad|ipod/i.test(navigator.userAgent)
-                      ? 'iPhone Product View'
-                      : 'View in your room'}
-                  </button>
+                  {/* Not rendered on Android at all. A CSS rule cannot do this job: when AR is
+                      available the viewer adopts the slotted button into its shadow root, out of
+                      reach of the page's stylesheet, which is how an iPhone control appeared on
+                      an Android phone. The viewer wires this button to Quick Look itself. */}
+                  {!isAndroid && (
+                    <button slot="ar-button" className="ar-button">
+                      {isIos ? 'iPhone Product View' : 'View in your room'}
+                    </button>
+                  )}
                 </model-viewer>
               </div>
               {diag && (
@@ -263,13 +264,13 @@ export default function ProductDetail() {
   `status: ${arStatus || 'none yet'}`,
   `error: ${arError || 'none'}`,
   `log: ${arLog.length ? arLog.join(' | ') : 'nothing yet'}`,
-  `android: ${/android/i.test(navigator.userAgent)}`,
-  `android camera path: ${/android/i.test(navigator.userAgent) ? 'camera view (no ARCore)' : 'not used'}`,
+  `android: ${isAndroid}`,
+  `android camera path: ${isAndroid ? 'camera view (no ARCore)' : 'not used'}`,
 ].join('\n')}
                 </pre>
               )}
               {arAvailable === false || arStatus === 'failed' ? (
-                /android/i.test(navigator.userAgent) ? (
+                isAndroid ? (
                   <p className="ar-unavailable" dir="rtl" lang="ar">
                     الـ AR مش متاح على الموبايل ده دلوقتي. نزّل أو حدّث{' '}
                     <a
@@ -296,7 +297,7 @@ export default function ProductDetail() {
                   </p>
                 )
               ) : (
-                !/android/i.test(navigator.userAgent) && (
+                !isAndroid && (
                   <p className="muted">Opens AR on iPhone (Quick Look).</p>
                 )
               )}
