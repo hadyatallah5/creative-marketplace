@@ -218,14 +218,14 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
       <div className="cam-controls">
         <button
           type="button"
-          className="cam-ctl"
+          className="cam-ctl cam-ctl-word"
           aria-label="recentre"
           onClick={() => {
             pos.current = { x: 0, y: 0 };
             applyPan();
           }}
         >
-          ⌖
+          وسط
         </button>
         <button type="button" className="cam-ctl" aria-label="rotate left" onClick={() => nudge(20)}>
           ↺
