@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
@@ -19,6 +19,28 @@ export default function ProductDetail() {
   const [error, setError] = useState('');
   // "View in AR" on a product card links here with ?ar=1 and opens the panel.
   const [showAr, setShowAr] = useState(searchParams.get('ar') === '1');
+  // AR is a device capability, not a promise: iPhone opens Quick Look, an Android phone
+  // needs Google Play Services for AR underneath WebXR or Scene Viewer. When the phone
+  // cannot do it, say so and point at Google's app instead of showing a button that fails.
+  const viewerRef = useRef(null);
+  const [arAvailable, setArAvailable] = useState(null);
+
+  useEffect(() => {
+    if (!showAr || !product?.modelUrl) return undefined;
+    const viewer = viewerRef.current;
+    if (!viewer) return undefined;
+    const check = () => setArAvailable(Boolean(viewer.canActivateAR));
+    const onStatus = (event) => {
+      if (event.detail.status === 'failed') setArAvailable(false);
+    };
+    viewer.addEventListener('load', check);
+    viewer.addEventListener('ar-status', onStatus);
+    check();
+    return () => {
+      viewer.removeEventListener('load', check);
+      viewer.removeEventListener('ar-status', onStatus);
+    };
+  }, [showAr, product?.id, product?.modelUrl]);
 
   useEffect(() => {
     api(`/products/${id}`, { auth: false })
@@ -39,6 +61,7 @@ export default function ProductDetail() {
   const rebuilding = hasModel && product.modelStatus !== 'ready';
   const ready = hasModel;
   const arLabel = ready ? 'View in your room' : STATUS_LABEL[product.modelStatus] || 'Preparing 3D model...';
+
 
   return (
     <article>
@@ -81,7 +104,13 @@ export default function ProductDetail() {
               disabled={!ready}
               title={ready ? 'View this product in your room' : 'The 3D model is not ready yet'}
             >
-              {ready ? (showAr ? 'Hide 3D preview' : 'View in your room') : arLabel}
+              {ready
+                ? showAr
+                  ? 'Hide 3D preview'
+                  : arAvailable === false
+                    ? 'View 3D preview'
+                    : 'View in your room'
+                : arLabel}
             </button>
           </div>
 
@@ -91,6 +120,7 @@ export default function ProductDetail() {
                   Quick Look on iOS (USDZ built on the fly from the GLB). */}
               <div className="ar-viewer">
                 <model-viewer
+                  ref={viewerRef}
                   src={glb}
                   ios-src={usdz || undefined}
                   alt={product.name}
@@ -110,9 +140,24 @@ export default function ProductDetail() {
                   </button>
                 </model-viewer>
               </div>
-              <p className="muted">
-                Opens AR on iPhone (Quick Look) and Android (WebXR or Scene Viewer).
-              </p>
+              {arAvailable === false ? (
+                <p className="ar-unavailable">
+                  This phone cannot open AR yet. Android needs Google&apos;s{' '}
+                  <a
+                    href="https://play.google.com/store/apps/details?id=com.google.ar.core"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Google Play Services for AR
+                  </a>{' '}
+                  installed and up to date, and then AR works in Chrome. The 3D preview above
+                  still works without it.
+                </p>
+              ) : (
+                <p className="muted">
+                  Opens AR on iPhone (Quick Look) and Android (WebXR or Scene Viewer).
+                </p>
+              )}
             </div>
           )}
         </div>
