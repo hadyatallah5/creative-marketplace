@@ -17,11 +17,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  */
 const MIN_RADIUS = 60;
 const MAX_RADIUS = 240;
-// The polar angle: 90 is eye level, below 90 looks down, above 90 looks up from under the
-// floor. Keep it in a narrow band around the horizon so the chair always stands on its legs
-// and no gesture or button can turn it upside down.
-const MIN_POLAR = 76;
-const MAX_POLAR = 92;
+// The polar angle: 90 is eye level, smaller looks down on the top, larger looks up at the
+// underside. The band stops short of 0 and 180, so top and bottom views are reachable and a
+// full inversion, where the model lies on its back, is not.
+const MIN_POLAR = 40;
+const MAX_POLAR = 140;
 const clampPolar = (value) => Math.max(MIN_POLAR, Math.min(MAX_POLAR, value));
 
 export default function CameraView({ src, poster, name, onClose, onUnavailable }) {
@@ -99,6 +99,8 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     let startRadius = radius.current;
     let startAngle = 0;
     let startYaw = yaw.current;
+    let startMidY = 0;
+    let startPitch = pitch.current;
     let last = null;
 
     const pair = () => [...pointers.values()];
@@ -118,6 +120,9 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         startRadius = radius.current;
         startAngle = angle();
         startYaw = yaw.current;
+        const [a, b] = pair();
+        startMidY = (a.y + b.y) / 2;
+        startPitch = pitch.current;
       }
       last = { x: event.clientX, y: event.clientY };
     }
@@ -131,6 +136,10 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
         if (turned > 180) turned -= 360;
         if (turned < -180) turned += 360;
         yaw.current = startYaw - turned;
+        // Moving both fingers up or down tilts the view, in the same gesture.
+        const [p1, p2] = pair();
+        const midY = (p1.y + p2.y) / 2;
+        pitch.current = clampPolar(startPitch + (midY - startMidY) * 0.35);
         apply();
         return;
       }
