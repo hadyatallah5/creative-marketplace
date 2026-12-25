@@ -1,37 +1,36 @@
 /**
- * Photo -> placed parts list, through a vision model on OpenRouter's free tier.
+ * Photo -> placed parts list, through a vision model.
  *
- * This is the description step: it asks a vision model to describe the product as a
- * placed-parts list in the assembler's own frame, and hands that list to
- * partsAssembler.js, which builds the GLB. No 3D reconstruction service involved.
+ * Two providers sit behind one interface, and a job falls through from one to the
+ * other inside the same attempt loop, so a congested OpenRouter free pool and a Groq
+ * token minute are both survivable without the seller seeing a failure:
  *
- * The free pool is shared and congested, so a single call is not enough for real
- * users: every attempt checks the body actually parsed as JSON with parts in it, and
- * falls through a short list of models before giving up.
+ *  - openrouter (first): free models on the shared pool. Congested in bursts.
+ *  - groq (second, only when GROQ_API_KEY is set): OpenAI-compatible endpoint with a
+ *    much higher daily request ceiling, but it meters tokens per minute and per day,
+ *    so a token-limit refusal is treated as a signal to send less rather than to send
+ *    the same payload again.
  *
- * OPENROUTER_API_KEY must be in the environment. VISION_MODELS overrides the model
- * list (comma separated), VISION_ATTEMPTS the number of passes over that list.
+ * Every reply is checked: it must parse as JSON and contain parts, otherwise it is a
+ * failed attempt. The job keeps retrying inside a time budget with a growing pause.
  */
 import fs from 'node:fs/promises';
+import sharp from 'sharp';
 
-const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
-
-export const DEFAULT_MODELS = [
-  'google/gemma-4-26b-a4b-it:free',
-  'particle-ai/particle-1:free',
-  'nvidia/nemotron-3.5-super-vl:free',
-];
-
-const MODELS = (process.env.VISION_MODELS || '')
+const OPENROUTER_MODELS = (
+  process.env.VISION_MODELS || 'google/gemma-4-26b-a4b-it:free,particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free'
+)
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
-const MODEL_LIST = MODELS.length ? MODELS : DEFAULT_MODELS;
-// A real user is waiting on this, so a refused call is not the end of the job: the
-// free pool refuses in bursts and recovers within seconds to minutes. The job keeps
-// retrying with a growing pause, inside a budget, and only gives up when the budget
-// is spent. MAX_ATTEMPTS bounds how much of the account's daily free allowance one
-// product can consume.
+
+const GROQ_MODELS = (
+  process.env.GROQ_VISION_MODELS || 'meta-llama/llama-4-scout-17b-16e-instruct'
+)
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const BUDGET_MS = Number(process.env.VISION_BUDGET_MS || 12 * 60 * 1000);
 const MAX_ATTEMPTS = Math.max(1, Number(process.env.VISION_ATTEMPTS || 10));
 const CALL_TIMEOUT_MS = Number(process.env.VISION_TIMEOUT_MS || 60000);
@@ -41,14 +40,47 @@ export const PARTS_PROMPT = `You are looking at a photo of one piece of furnitur
 Coordinate frame: origin at the floor under the FRONT-LEFT corner of the product; X to the right, Y up, Z into the scene (0 at the front-most face, positive towards the back). All sizes in centimetres, every range written as [min, max].
 
 Rules:
-- Cover the whole object with solid boxes that together fill its silhouette. Every visible part gets its own entry.
 - Sizes are real-world centimetres for furniture of this type. The object's widest point sets the X range, its height sets Y, its depth sets Z.
-- Only describe what you can see or can safely infer. If the back or a hidden side is unseen, keep it consistent with the visible front rather than inventing detail.
+- Solid bodies only: a carcass, a side panel or a pedestal body spans the depth it really spans. A door, a drawer front or a back panel is a THIN slab: 2 to 3 cm thick in Z, sitting at the front face (z from 0 to about 3) or at the back face.
+- Parts must not overlap more than a couple of millimetres. A body stops where the front panel that covers it begins.
+- If a part is a pedestal (a block that carries the top and stands on the floor, with a drawer stack or a door in it), add "pedestal": "left" or "pedestal": "right" so the plinth under it can be derived. Do not model the plinth itself.
 - finish must be exactly one of: gloss lacquer, high gloss lacquer, matte lacquer, satin lacquer, lacquer, veneer, wood, chrome, brushed metal, metal, steel, fabric, velvet, leather, stone.
-- type must be exactly one of: box (a solid rectangular part), drawer (a stack of identical drawer fronts; add count and gap in cm), pull (a handle bar).
+- type must be exactly one of: box (a solid rectangular part), drawer (a stack of identical drawer fronts, thin in Z; add count and gap in cm), pull (a handle bar).
 
-Return ONLY this JSON, no prose:
+Return ONLY this JSON, no prose and no code fences:
 {"units":"cm","frame":"origin at the floor under the front-left corner; X right, Y up, Z into the scene (0 at the front-most face)","parts":[{"name":"","type":"box","box":{"x":[0,0],"y":[0,0],"z":[0,0]},"colour":"#rrggbb","finish":""}]}`;
+
+/**
+ * The short version, for a provider that meters tokens. Same frame and same schema,
+ * fewer words, so the instruction itself is not what spends the budget.
+ */
+export const PARTS_PROMPT_SHORT = `Describe this furniture photo as placed boxes for a 3D rebuild.
+Frame: origin at floor under the front-left corner, X right, Y up, Z into the scene, centimetres, ranges [min,max].
+Cover the whole object; one entry per visible part; real-world sizes; front panels thin in Z.
+finish: gloss lacquer|high gloss lacquer|matte lacquer|satin lacquer|lacquer|veneer|wood|chrome|brushed metal|metal|steel|fabric|velvet|leather|stone.
+type: box|drawer|pull (drawer adds count and gap).
+Return ONLY JSON: {"units":"cm","frame":"origin at the floor under the front-left corner; X right, Y up, Z into the scene","parts":[{"name":"","type":"box","box":{"x":[0,0],"y":[0,0],"z":[0,0]},"colour":"#rrggbb","finish":""}]}`;
+
+/** Providers in fall-through order. Groq joins only when its key exists. */
+function activeProviders() {
+  const list = [
+    {
+      name: 'openrouter',
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: process.env.OPENROUTER_API_KEY,
+      models: OPENROUTER_MODELS,
+    },
+  ];
+  if (process.env.GROQ_API_KEY) {
+    list.push({
+      name: 'groq',
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      apiKey: process.env.GROQ_API_KEY,
+      models: GROQ_MODELS,
+    });
+  }
+  return list.filter((p) => Boolean(p.apiKey));
+}
 
 /** Pull the first JSON object out of a reply that may be fenced or padded with prose. */
 export function extractJson(text) {
@@ -70,15 +102,48 @@ function usable(doc) {
   );
 }
 
-async function callModel({ model, dataUrl, apiKey }) {
+/** A refusal that means "send less", not "wait and send the same thing". */
+function isTokenLimit(status, detail) {
+  const d = String(detail || '').toLowerCase();
+  return (
+    status === 413 ||
+    d.includes('too large') ||
+    d.includes('request too large') ||
+    d.includes('token') && (d.includes('limit') || d.includes('exceed')) ||
+    d.includes('tpm') ||
+    d.includes('tpd')
+  );
+}
+
+/**
+ * Image payload at one of three sizes. Each step down is a smaller image and the short
+ * prompt, which is what a token-metered provider needs.
+ */
+async function buildPayload(imagePath, level) {
+  const spec = [
+    { max: 1024, quality: 82, prompt: PARTS_PROMPT },
+    { max: 768, quality: 74, prompt: PARTS_PROMPT_SHORT },
+    { max: 512, quality: 66, prompt: PARTS_PROMPT_SHORT },
+  ][Math.min(level, 2)];
+
+  const resized = await sharp(imagePath)
+    .rotate()
+    .resize({ width: spec.max, height: spec.max, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: spec.quality })
+    .toBuffer();
+
+  return { dataUrl: `data:image/jpeg;base64,${resized.toString('base64')}`, prompt: spec.prompt, bytes: resized.length };
+}
+
+async function callProvider({ provider, model, dataUrl, prompt }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
   try {
-    const res = await fetch(ENDPOINT, {
+    const res = await fetch(provider.url, {
       method: 'POST',
       signal: controller.signal,
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${provider.apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
@@ -90,7 +155,7 @@ async function callModel({ model, dataUrl, apiKey }) {
           {
             role: 'user',
             content: [
-              { type: 'text', text: PARTS_PROMPT },
+              { type: 'text', text: prompt },
               { type: 'image_url', image_url: { url: dataUrl } },
             ],
           },
@@ -106,16 +171,16 @@ async function callModel({ model, dataUrl, apiKey }) {
     }
     if (!res.ok) {
       const detail = body?.error?.metadata?.raw || body?.error?.message || text.slice(0, 160);
-      return { ok: false, error: `HTTP ${res.status}: ${String(detail).slice(0, 220)}` };
+      return { ok: false, status: res.status, error: `HTTP ${res.status}: ${String(detail).slice(0, 220)}` };
     }
     const content = body?.choices?.[0]?.message?.content;
     const doc = extractJson(content);
     if (!usable(doc)) {
-      return { ok: false, error: `no usable parts JSON (content length ${String(content || '').length})` };
+      return { ok: false, status: res.status, error: `no usable parts JSON (content length ${String(content || '').length})` };
     }
-    return { ok: true, doc, model: body?.model || model };
+    return { ok: true, doc, model: body?.model || model, provider: provider.name };
   } catch (err) {
-    return { ok: false, error: String(err.message || err).slice(0, 200) };
+    return { ok: false, status: 0, error: String(err.message || err).slice(0, 200) };
   } finally {
     clearTimeout(timer);
   }
@@ -123,36 +188,45 @@ async function callModel({ model, dataUrl, apiKey }) {
 
 /**
  * Describe the product photo as a placed-parts list.
- * Tries every model in turn, and repeats the list ATTEMPTS times with a short pause,
- * because the free pool rejects bursts with 429/503 and recovers within seconds.
  *
- * @returns {Promise<{parts: object, model: string, attempts: Array<{model: string, error: string}>}>}
+ * @returns {Promise<{parts: object, model: string, provider: string, attempts: Array<{provider: string, model: string, error: string}>}>}
  */
 export async function describeProduct({ imagePath }) {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) throw new Error('OPENROUTER_API_KEY is not set, so the vision step cannot run');
-
-  const bytes = await fs.readFile(imagePath);
-  const mime = /\.png$/i.test(imagePath) ? 'image/png' : 'image/jpeg';
-  const dataUrl = `data:${mime};base64,${bytes.toString('base64')}`;
+  const providers = activeProviders();
+  if (!providers.length) {
+    throw new Error('No vision provider is configured: set OPENROUTER_API_KEY (and optionally GROQ_API_KEY)');
+  }
 
   const failures = [];
   const started = Date.now();
   let attempt = 0;
   let wait = 5000;
+  let level = 0;
+  let payload = await buildPayload(imagePath, level);
 
   while (attempt < MAX_ATTEMPTS && Date.now() - started < BUDGET_MS) {
-    const model = MODEL_LIST[attempt % MODEL_LIST.length];
+    const provider = providers[attempt % providers.length];
+    const model = provider.models[Math.floor(attempt / providers.length) % provider.models.length];
     attempt += 1;
-    const out = await callModel({ model, dataUrl, apiKey });
+
+    const out = await callProvider({ provider, model, dataUrl: payload.dataUrl, prompt: payload.prompt });
     if (out.ok) {
-      return { parts: out.doc, model: out.model, attempts: failures };
+      return { parts: out.doc, model: out.model, provider: out.provider, attempts: failures };
     }
-    failures.push({ model, error: out.error });
+
+    failures.push({ provider: provider.name, model, error: out.error });
     console.warn(
-      `[vision-parts] attempt ${attempt}/${MAX_ATTEMPTS} on ${model} failed after ` +
+      `[vision-parts] attempt ${attempt}/${MAX_ATTEMPTS} ${provider.name}/${model} failed after ` +
         `${Math.round((Date.now() - started) / 1000)}s: ${out.error}`
     );
+
+    // A token refusal means the request was too big: shrink it before trying again.
+    if (isTokenLimit(out.status, out.error) && level < 2) {
+      level += 1;
+      payload = await buildPayload(imagePath, level);
+      console.warn(`[vision-parts] shrinking the request to level ${level} (${Math.round(payload.bytes / 1024)}KB image)`);
+      continue;
+    }
 
     const remaining = BUDGET_MS - (Date.now() - started);
     if (attempt >= MAX_ATTEMPTS || remaining <= wait) break;
@@ -161,8 +235,8 @@ export async function describeProduct({ imagePath }) {
   }
 
   const spent = Math.round((Date.now() - started) / 1000);
-  const last = failures.slice(-3).map((f) => `${f.model}: ${f.error}`).join(' | ');
+  const last = failures.slice(-3).map((f) => `${f.provider}/${f.model}: ${f.error}`).join(' | ');
   throw new Error(
-    `no free vision model returned a parts list after ${failures.length} attempts over ${spent}s (${last})`
+    `no vision model returned a parts list after ${failures.length} attempts over ${spent}s (${last})`
   );
 }

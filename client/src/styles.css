@@ -991,6 +991,45 @@ input[type='file']::file-selector-button {
   color: var(--warn-ink);
 }
 
+.parts-panel {
+  margin: 0 0 12px;
+  padding: 10px 14px 12px;
+  background: #f6f8fb;
+  border: 1px solid #dbe3ee;
+  border-radius: 10px;
+}
+
+.parts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: #4a5a72;
+  margin-bottom: 6px;
+}
+
+.parts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+}
+
+.parts-list li {
+  display: grid;
+  grid-template-columns: minmax(120px, 1.2fr) 60px minmax(180px, 1.6fr) minmax(120px, 1fr);
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid #e6ecf4;
+}
+
+.part-name { font-weight: 600; color: #1f2a3a; }
+.part-type { color: #6b7a90; }
+.part-box { color: #33445c; font-variant-numeric: tabular-nums; }
+.part-colour { display: flex; align-items: center; gap: 6px; color: #4a5a72; }
+.part-colour i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid #c8d2e0; display: inline-block; }
+
 .parts-json {
   margin: 0 0 12px;
   padding: 12px 14px;

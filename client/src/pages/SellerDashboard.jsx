@@ -4,6 +4,13 @@ import { formatPrice } from '../format.js';
 
 const EMPTY_FORM = { name: '', description: '', price: '' };
 
+// "x 0-110 · y 42-45 · z 0-60" reads at a glance; raw ranges do not.
+function formatBox(box) {
+  if (!box) return '';
+  const axis = (k) => (Array.isArray(box[k]) ? `${k} ${Math.round(box[k][0])}-${Math.round(box[k][1])}` : null);
+  return [axis('x'), axis('y'), axis('z')].filter(Boolean).join(' · ');
+}
+
 const STATUS_TEXT = {
   pending: 'preparing 3D model',
   processing: 'generating 3D model',
@@ -78,6 +85,7 @@ export default function SellerDashboard() {
   // Which product's vision parts list is expanded. The parts JSON is what the
   // description step saw, so it is the first thing to check when a model reads wrong.
   const [openParts, setOpenParts] = useState(null);
+  const [copiedParts, setCopiedParts] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -234,6 +242,16 @@ export default function SellerDashboard() {
       setError(err.message);
     } finally {
       setEditBusy(false);
+    }
+  }
+
+  async function copyParts(parts) {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(parts, null, 1));
+      setCopiedParts(openParts);
+      setTimeout(() => setCopiedParts(null), 2000);
+    } catch {
+      setError('Could not copy to the clipboard');
     }
   }
 
@@ -431,7 +449,33 @@ export default function SellerDashboard() {
               </div>
 
               {openParts === product.id && product.parts && (
-                <pre className="parts-json">{JSON.stringify(product.parts, null, 1)}</pre>
+                <div className="parts-panel">
+                  <div className="parts-head">
+                    <span>
+                      What the vision model described: {(product.parts.parts || []).length} parts, {product.parts.units || 'cm'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => copyParts(product.parts)}
+                    >
+                      {copiedParts === product.id ? 'Copied' : 'Copy JSON'}
+                    </button>
+                  </div>
+                  <ul className="parts-list">
+                    {(product.parts.parts || []).map((part, i) => (
+                      <li key={`${product.id}-${i}`}>
+                        <span className="part-name">{part.name || 'part'}</span>
+                        <span className="part-type">{part.type || 'box'}</span>
+                        <span className="part-box">{formatBox(part.box)}</span>
+                        <span className="part-colour">
+                          <i style={{ background: part.colour || '#999' }} />
+                          {part.finish || part.colour || ''}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
 
               {editing?.id === product.id && (
