@@ -18,7 +18,8 @@
  */
 import sharp from 'sharp';
 
-const MIN_SIDE = 480;
+const MIN_SIDE = 360; // below this a phone photo cannot carry a texture at all
+const SOFT_SIDE = 700; // small but usable: the texture comes out soft, so say so
 const ANALYSIS_SIDE = 640;
 const BLUR_BELOW = 25; // 99.5th percentile of |Laplacian|: a sharp photo's edges sit near 70
 const SMALL_SUBJECT = 0.16; // the product box covering less of the frame than this
@@ -44,11 +45,18 @@ export async function preflightPhoto(input) {
         metrics,
       };
     }
-    if (Math.min(width, height) < MIN_SIDE) {
+    const shortSide = Math.min(width, height);
+    if (shortSide < MIN_SIDE) {
       issues.push({
         code: 'too_small',
         severity: 'block',
-        message: `This photo is ${width}x${height}. Use one at least ${MIN_SIDE}px on the short side, or the texture comes out coarse.`,
+        message: `This photo is ${width}x${height}. Use one at least ${MIN_SIDE}px on the short side, or the model cannot carry a texture.`,
+      });
+    } else if (shortSide < SOFT_SIDE) {
+      issues.push({
+        code: 'soft_texture',
+        severity: 'note',
+        message: `This photo is ${width}x${height}, so the texture on the model will be a little soft. It works; a larger original would look sharper.`,
       });
     }
 
@@ -139,7 +147,7 @@ export async function preflightPhoto(input) {
     }
 
     let crop = null;
-    const wantsCrop = issues.some((issue) => issue.severity === 'warn');
+    const wantsCrop = issues.some((issue) => issue.code === 'small_subject' || issue.code === 'busy_background');
     if (wantsCrop && hasBox) {
       const padX = (right - left) * 0.06;
       const padY = (bottom - top) * 0.06;
