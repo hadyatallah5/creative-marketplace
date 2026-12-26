@@ -1,22 +1,63 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
 import { useCart } from '../context/CartContext.jsx';
-import { getBuyerToken } from '../buyer.js';
+import { useAuth } from '../context/AuthContext.jsx';
+
+const DRAFT_KEY = 'creative.checkout-draft';
+
+function readDraft() {
+  try {
+    const raw = window.sessionStorage.getItem(DRAFT_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed) return null;
+    return {
+      buyerName: String(parsed.buyerName || ''),
+      phone: String(parsed.phone || ''),
+      address: String(parsed.address || ''),
+      note: String(parsed.note || ''),
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Checkout for a cash-on-delivery shop: the quantity of every line, the name and the phone
- * number the courier needs, and nothing to pay now. The order is placed on the server,
- * which prices it from the shelf, so the total shown here is the total that is stored.
+ * number the courier needs, and nothing to pay now. An order has to belong to someone, so
+ * placing it needs a signed-in account; the cart and the typed details wait in this browser
+ * while the buyer signs in, and the page comes back to them afterwards.
  */
 export default function Checkout() {
   const { items, count, total, setQty, remove, clear } = useCart();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ buyerName: '', phone: '', address: '', note: '' });
+  const [form, setForm] = useState(
+    () => readDraft() || { buyerName: '', phone: '', address: '', note: '' }
+  );
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [placed, setPlaced] = useState(null);
+
+  // The account already knows the name and the number the courier would call, so they are
+  // filled in for him; he can still change them for a delivery to someone else.
+  useEffect(() => {
+    if (!user) return;
+    setForm((current) => ({
+      ...current,
+      buyerName: current.buyerName || user.name || '',
+      phone: current.phone || user.phone || '',
+    }));
+  }, [user]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+    } catch {
+      // Private mode: the form just does not survive the trip to the sign-in page.
+    }
+  }, [form]);
 
   function update(field) {
     return (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
@@ -24,16 +65,19 @@ export default function Checkout() {
 
   async function submit(event) {
     event.preventDefault();
+
+    if (!user) {
+      // The cart and this form stay in the browser, so signing in loses nothing.
+      navigate('/login?next=/checkout');
+      return;
+    }
+
     setError('');
     setSending(true);
     try {
       const data = await api('/orders', {
         method: 'POST',
-        auth: false,
         body: {
-          // The browser's own number, so this order can be found again on the My orders page
-          // without an account.
-          buyerToken: getBuyerToken(),
           buyerName: form.buyerName,
           phone: form.phone,
           address: form.address,
@@ -42,6 +86,11 @@ export default function Checkout() {
         },
       });
       clear();
+      try {
+        window.sessionStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // Nothing to clean up.
+      }
       setPlaced(data.order);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -228,15 +277,31 @@ export default function Checkout() {
             <span>{formatPrice(total)}</span>
           </div>
 
+          {!user && !authLoading && (
+            <p className="checkout-gate">
+              An order belongs to an account, so sign in to place it. Your cart and the details
+              you typed stay here, and you come straight back to this page.
+            </p>
+          )}
+
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
 
-          <button type="submit" className="btn btn-primary btn-block" disabled={sending}>
-            {sending ? 'Placing the order...' : 'Place the order'}
+          <button type="submit" className="btn btn-primary btn-block" disabled={sending || authLoading}>
+            {sending ? 'Placing the order...' : user ? 'Place the order' : 'Sign in to place the order'}
           </button>
+
+          {!user && !authLoading && (
+            <p className="checkout-gate-actions">
+              <Link to="/login?next=/checkout">Log in</Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/register?next=/checkout">Create an account</Link>
+            </p>
+          )}
+
           <p className="cod-note">Cash on delivery. You pay the courier when it arrives.</p>
         </aside>
       </form>
