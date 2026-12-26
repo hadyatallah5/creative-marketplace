@@ -1937,3 +1937,32 @@ button.back-link:hover {
     flex: 1 1 100%;
   }
 }
+
+/* The buyer's own order list: the status is the headline, so it reads as what is happening
+   to the parcel rather than as a database field. */
+.status-new {
+  background: var(--sky-100);
+  color: var(--sky-700);
+}
+
+.order-status-note {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.order-item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.order-item-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--sky-100);
+  flex: none;
+}
