@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Register() {
   const { register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Coming from checkout, a new account lands straight back on the order it was placing.
+  const next = new URLSearchParams(location.search).get('next');
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -25,7 +28,7 @@ export default function Register() {
     setBusy(true);
     try {
       const user = await register(form);
-      navigate(user.role === 'seller' ? '/seller' : '/');
+      navigate(next || (user.role === 'seller' ? '/seller' : '/'));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -38,7 +41,11 @@ export default function Register() {
       <form className="card form auth-card" onSubmit={handleSubmit}>
         <div className="page-head">
           <h1>Create an account</h1>
-          <p className="lede">Shop the collection, or open a seller dashboard.</p>
+          <p className="lede">
+            {next === '/checkout'
+              ? 'One account to place your order. Your cart is waiting for you.'
+              : 'Shop the collection, or open a seller dashboard.'}
+          </p>
         </div>
 
         <label className="field">
@@ -115,7 +122,7 @@ export default function Register() {
         </button>
 
         <p className="auth-foot">
-          Already registered? <Link to="/login">Log in</Link>
+          Already registered? <Link to={next ? `/login?next=${encodeURIComponent(next)}` : '/login'}>Log in</Link>
         </p>
       </form>
     </div>
