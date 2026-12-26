@@ -6,6 +6,8 @@ export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  // Coming from checkout, this is where the buyer is sent back to with his cart untouched.
+  const next = new URLSearchParams(location.search).get('next');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -17,7 +19,7 @@ export default function Login() {
     setBusy(true);
     try {
       const user = await login(email, password);
-      const redirectTo = location.state?.from?.pathname;
+      const redirectTo = next || location.state?.from?.pathname;
       navigate(redirectTo || (user.role === 'seller' ? '/seller' : '/'));
     } catch (err) {
       setError(err.message);
@@ -31,7 +33,11 @@ export default function Login() {
       <form className="card form auth-card" onSubmit={handleSubmit}>
         <div className="page-head">
           <h1>Log in</h1>
-          <p className="lede">Welcome back. Sign in to shop, or to manage your products.</p>
+          <p className="lede">
+            {next === '/checkout'
+              ? 'Sign in to place your order. Your cart is waiting for you.'
+              : 'Welcome back. Sign in to shop, or to manage your products.'}
+          </p>
         </div>
 
         <label className="field">
@@ -65,7 +71,7 @@ export default function Login() {
         </button>
 
         <p className="auth-foot">
-          No account yet? <Link to="/register">Register</Link>
+          No account yet? <Link to={next ? `/register?next=${encodeURIComponent(next)}` : '/register'}>Register</Link>
         </p>
       </form>
     </div>
