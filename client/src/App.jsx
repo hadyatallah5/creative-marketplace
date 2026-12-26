@@ -89,9 +89,11 @@ export default function App() {
           <Route path="/products/:id" element={<ProductDetail />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/checkout" element={<Checkout />} />
-          <Route path="/my-orders" element={<MyOrders />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route element={<ProtectedRoute />}>
+            <Route path="/my-orders" element={<MyOrders />} />
+          </Route>
           <Route element={<ProtectedRoute role="seller" />}>
             <Route path="/seller" element={<SellerDashboard />} />
             <Route path="/orders" element={<Orders />} />
