@@ -296,6 +296,35 @@ try {
   );
   check('PATCH order status -> delivered', delivered.status === 200 && delivered.body.order.status === 'delivered');
 
+  // A guest buyer has no account, so the browser's own number is what lists his orders
+  // again later. It must find his order, and it must not find anyone else's.
+  const buyerToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const mineOrder = await json(
+    await fetch(`${base}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...orderBody, buyerName: 'Returning Buyer', buyerToken }),
+    })
+  );
+  check('POST /api/orders with a buyer token -> 201', mineOrder.status === 201);
+
+  const buyerList = await json(
+    await fetch(`${base}/api/orders/buyer`, { headers: { 'X-Buyer-Token': buyerToken } })
+  );
+  check(
+    'GET /api/orders/buyer returns only this browser order',
+    buyerList.status === 200 && buyerList.body.orders?.length === 1 && buyerList.body.orders[0].buyerName === 'Returning Buyer',
+    `status ${buyerList.status}, count ${buyerList.body?.orders?.length}`
+  );
+
+  const otherBuyer = await json(
+    await fetch(`${base}/api/orders/buyer`, { headers: { 'X-Buyer-Token': 'ffffffffffffffffffffffffffffffff' } })
+  );
+  check('another browser number sees no orders', otherBuyer.status === 200 && otherBuyer.body.orders?.length === 0);
+
+  const noBuyerToken = await json(await fetch(`${base}/api/orders/buyer`));
+  check('GET /api/orders/buyer without a number -> 400', noBuyerToken.status === 400);
+
   const sampleGlb = await fetch(`${base}/static/models/astronaut.glb`);
   const sampleUsdz = await fetch(`${base}/static/models/astronaut.usdz`);
   check(
