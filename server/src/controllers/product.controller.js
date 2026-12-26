@@ -2,6 +2,7 @@ import Product from '../models/Product.js';
 import { enqueueModelGeneration } from '../services/modelGeneration.service.js';
 import { saveBuffer, uniqueFilename, deleteByName } from '../storage/gridfs.js';
 import { compressGlb } from '../services/glbCompress.service.js';
+import { transcodeWebpTextures } from '../services/glbWebp.service.js';
 import { buildModelFromParts, PartsValidationError } from '../services/manualParts.service.js';
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
@@ -32,7 +33,11 @@ async function storeUpload(file) {
   // in a couple of seconds on a phone; a file that cannot be compressed is stored as-is.
   let buffer = file.buffer;
   if (/\.glb$/i.test(file.originalname || '')) {
-    buffer = await compressGlb(buffer, { label: `upload ${filename}` });
+    // A TRELLIS.2 GLB carries its texture as WebP behind EXT_texture_webp. Chrome draws it,
+    // but the phone AR viewers show an untextured shell, so a hand-uploaded file gets the
+    // same re-encode the generation pipeline already does before it is stored.
+    const { glb } = await transcodeWebpTextures(buffer, { label: `upload ${filename}` });
+    buffer = await compressGlb(glb, { label: `upload ${filename}` });
   }
   await saveBuffer(buffer, { filename, contentType: file.mimetype });
   return `/uploads/${filename}`;

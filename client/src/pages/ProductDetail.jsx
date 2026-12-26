@@ -27,8 +27,8 @@ export default function ProductDetail() {
   // the model download the viewer would do on the first tap anyway.
   const [modelLoaded, setModelLoaded] = useState(false);
   // AR is a device capability, not a promise: iPhone opens Quick Look, an Android phone
-  // needs Google Play Services for AR underneath WebXR or Scene Viewer. When the phone
-  // cannot do it, say so and point at Google's app instead of showing a button that fails.
+  // opens the camera view. This phone has no system AR to install, so when a path cannot
+  // open, the page names the other button rather than sending anyone to an app store.
   const viewerRef = useRef(null);
   const [arAvailable, setArAvailable] = useState(null);
   // The launch itself: the page's own button is what a person taps, so it has to call
@@ -289,28 +289,18 @@ export default function ProductDetail() {
               {arAvailable === false || arStatus === 'failed' ? (
                 isAndroid ? (
                   <p className="ar-unavailable" dir="rtl" lang="ar">
-                    الـ AR مش متاح على الموبايل ده دلوقتي. نزّل أو حدّث{' '}
-                    <a
-                      href="https://play.google.com/store/apps/details?id=com.google.ar.core"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Google Play Services for AR
-                    </a>{' '}
-                    من جوجل بلاي، وبعدها جرّب تاني. المعاينة ثلاثية الأبعاد شغالة عادي من غيرها.
+                    الـ AR هنا بيفتح بكاميرا الموبايل: دوس Android Product View. وزرار iPhone
+                    Product View بيشتغل على iPhone بس. المعاينة ثلاثية الأبعاد فوق شغالة عادي.
+                  </p>
+                ) : isIos ? (
+                  <p className="ar-unavailable">
+                    AR on this phone opens through iPhone Product View. Android Product View is the
+                    one for an Android phone.
                   </p>
                 ) : (
                   <p className="ar-unavailable">
-                    This phone cannot open AR yet. Android needs{' '}
-                    <a
-                      href="https://play.google.com/store/apps/details?id=com.google.ar.core"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Google Play Services for AR
-                    </a>{' '}
-                    installed and up to date, and then AR works in Chrome. The 3D preview above
-                    still works without it.
+                    Both views need a phone: Android Product View on an Android phone, iPhone
+                    Product View on an iPhone. The 3D preview above works here.
                   </p>
                 )
               ) : (
