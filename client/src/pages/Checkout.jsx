@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
 import { useCart } from '../context/CartContext.jsx';
+import { getBuyerToken } from '../buyer.js';
 
 /**
  * Checkout for a cash-on-delivery shop: the quantity of every line, the name and the phone
@@ -30,6 +31,9 @@ export default function Checkout() {
         method: 'POST',
         auth: false,
         body: {
+          // The browser's own number, so this order can be found again on the My orders page
+          // without an account.
+          buyerToken: getBuyerToken(),
           buyerName: form.buyerName,
           phone: form.phone,
           address: form.address,
@@ -70,9 +74,14 @@ export default function Checkout() {
           <span>{formatPrice(placed.total)}</span>
         </p>
         <p className="cod-note">Cash on delivery. Nothing was charged now.</p>
-        <Link to="/" className="btn btn-primary">
-          Keep browsing
-        </Link>
+        <div className="form-actions">
+          <Link to="/my-orders" className="btn btn-primary">
+            See my orders
+          </Link>
+          <Link to="/" className="btn btn-secondary">
+            Keep browsing
+          </Link>
+        </div>
       </section>
     );
   }
