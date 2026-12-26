@@ -4,6 +4,7 @@ import { saveBuffer, uniqueFilename, deleteByName } from '../storage/gridfs.js';
 import { compressGlb } from '../services/glbCompress.service.js';
 import { transcodeWebpTextures } from '../services/glbWebp.service.js';
 import { buildModelFromParts, PartsValidationError } from '../services/manualParts.service.js';
+import { preflightPhoto, applyPhotoCrop } from '../services/photoPreflight.service.js';
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
 // client reaches it through the Vite proxy or by LAN IP.
@@ -131,11 +132,45 @@ export async function createProduct(req, res, next) {
       if (file) views[side] = await storeUpload(file);
     }
 
+    // An accepted crop from the pre-flight check is applied before the photo is stored, so
+    // the product image, the listing and the model all come from the same tight frame.
+    let imageFile = image;
+    if (req.body.crop) {
+      try {
+        const rect = typeof req.body.crop === 'string' ? JSON.parse(req.body.crop) : req.body.crop;
+        const cropped = await applyPhotoCrop(image.buffer, rect);
+        imageFile = { originalname: 'photo.jpg', mimetype: 'image/jpeg', buffer: cropped };
+      } catch (err) {
+        console.warn('[preflight] could not apply the accepted crop:', err.message);
+      }
+    }
+
+    // The check runs again here, because the browser's copy can be skipped. A photo that
+    // cannot carry a model never starts a job: a blocked photo costs no GPU run.
+    let photoCheck = null;
+    if (!model) {
+      photoCheck = await preflightPhoto(imageFile.buffer);
+      if (!photoCheck.ok) {
+        const message = photoCheck.issues.filter((i) => i.severity === 'block').map((i) => i.message).join(' ');
+        const refused = await Product.create({
+          name,
+          description,
+          price: numericPrice,
+          imageUrl: await storeUpload(imageFile),
+          views,
+          modelStatus: 'needs_photo',
+          modelError: message.slice(0, 300),
+          seller: req.user._id,
+        });
+        return res.status(201).json({ product: toPublicJSON(refused), photoCheck });
+      }
+    }
+
     const product = await Product.create({
       name,
       description,
       price: numericPrice,
-      imageUrl: await storeUpload(image),
+      imageUrl: await storeUpload(imageFile),
       views,
       modelUrl: await storeUpload(model),
       modelUrlIos: await storeUpload(modelIos),
@@ -304,6 +339,20 @@ export async function updateProduct(req, res, next) {
 
     await product.save();
     res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/products/preflight - is this photo worth a GPU run, and what would a crop keep?
+// The dashboard calls this the moment a photo is picked, so the seller sees the verdict and
+// an acceptable crop before anything is spent.
+export async function preflightProductPhoto(req, res, next) {
+  try {
+    const image = (req.files || {}).image?.[0];
+    if (!image) return res.status(400).json({ error: 'Send the photo as field name: image' });
+    const result = await preflightPhoto(image.buffer);
+    res.json(result);
   } catch (err) {
     next(err);
   }

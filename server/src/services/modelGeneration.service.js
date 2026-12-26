@@ -639,8 +639,8 @@ export const NEEDS_PARTS_MESSAGE =
 /** Statuses a fresh job may take over. A ready model is only rebuilt when asked for. */
 function claimableStatuses(allowReady) {
   return allowReady
-    ? ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'ready']
-    : ['pending', 'failed', 'deferred', 'waiting', 'needs_parts'];
+    ? ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo', 'ready']
+    : ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo'];
 }
 
 /**

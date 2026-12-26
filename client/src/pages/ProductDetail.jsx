@@ -12,6 +12,7 @@ const STATUS_LABEL = {
   deferred: '3D model coming soon',
   waiting: '3D model coming soon',
   needs_parts: '3D model not built yet',
+  needs_photo: '3D model needs a better photo',
 };
 
 /**

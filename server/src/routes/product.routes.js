@@ -7,6 +7,7 @@ import {
   getProduct,
   listMyProducts,
   listProducts,
+  preflightProductPhoto,
   retryProductModel,
   updateProduct,
 } from '../controllers/product.controller.js';
@@ -38,6 +39,8 @@ router.get('/generation/quota', requireAuth, requireRole('seller'), async (req, 
     next(err);
   }
 });
+// Before any run is spent: judge the photo, and hand back an acceptable crop.
+router.post('/preflight', requireAuth, requireRole('seller'), uploadProductAssets, preflightProductPhoto);
 router.get('/:id', getProduct);
 
 router.post('/', requireAuth, requireRole('seller'), uploadProductAssets, createProduct);

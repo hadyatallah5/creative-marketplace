@@ -92,6 +92,11 @@ export default function SellerDashboard() {
   const [partsText, setPartsText] = useState({});
   const [form, setForm] = useState(EMPTY_FORM);
   const [image, setImage] = useState(null);
+  // What the pre-flight check said about the photo just picked, and whether the seller
+  // accepted the crop it offered. Nothing is generated until this has run.
+  const [photoCheck, setPhotoCheck] = useState(null);
+  const [checkingPhoto, setCheckingPhoto] = useState(false);
+  const [useCrop, setUseCrop] = useState(true);
   // Optional extra angles of the same product: { front, left, right, back } file objects.
   // Any subset works, and none at all is the normal single-photo listing.
   const [viewFiles, setViewFiles] = useState([]);
@@ -149,6 +154,26 @@ export default function SellerDashboard() {
     return (event) => setForm({ ...form, [field]: event.target.value });
   }
 
+  // Ask the server to judge the photo the moment it is picked: sharp enough, product fills
+  // the frame, background clean enough to keep out of the model. A run costs one of three
+  // daily slots, so this is the cheapest place to catch a bad photo.
+  async function checkPhoto(file) {
+    setPhotoCheck(null);
+    if (!file) return;
+    setCheckingPhoto(true);
+    try {
+      const body = new FormData();
+      body.append('image', file);
+      const result = await api('/products/preflight', { method: 'POST', body });
+      setPhotoCheck(result);
+      setUseCrop(Boolean(result.crop));
+    } catch (err) {
+      setPhotoCheck({ ok: true, issues: [{ code: 'check_failed', severity: 'note', message: `The photo check could not run (${err.message}).` }], crop: null });
+    } finally {
+      setCheckingPhoto(false);
+    }
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
     setError('');
@@ -157,12 +182,17 @@ export default function SellerDashboard() {
       setError('Pick a product image');
       return;
     }
+    if (photoCheck && !photoCheck.ok) {
+      setError('This photo cannot carry a 3D model yet. Read the note under the image field.');
+      return;
+    }
 
     const body = new FormData();
     body.append('name', form.name);
     body.append('description', form.description);
     body.append('price', form.price);
     body.append('image', image);
+    if (photoCheck?.crop && useCrop) body.append('crop', JSON.stringify(photoCheck.crop.rect));
     if (model) body.append('model', model);
     for (const slot of viewFiles) {
       body.append(`view${slot.side[0].toUpperCase()}${slot.side.slice(1)}`, slot.file);
@@ -174,6 +204,7 @@ export default function SellerDashboard() {
       setForm(EMPTY_FORM);
       setViewFiles([]);
       setImage(null);
+      setPhotoCheck(null);
       setModel(null);
       event.target.reset();
       setNotice('Product added');
@@ -381,8 +412,41 @@ export default function SellerDashboard() {
 
           <label className="field">
             <span>Image</span>
-            <input type="file" accept="image/*" onChange={(e) => setImage(e.target.files[0] || null)} required />
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const file = e.target.files[0] || null;
+                setImage(file);
+                checkPhoto(file);
+              }}
+              required
+            />
           </label>
+
+          {checkingPhoto && <p className="field-note span-2">Checking the photo...</p>}
+          {photoCheck && (
+            <div className="photo-check span-2">
+              {photoCheck.issues.length === 0 && (
+                <p className="notice">Photo looks good: sharp enough, and the product fills the frame.</p>
+              )}
+              {photoCheck.issues.map((issue) => (
+                <p key={issue.code} className={issue.severity === 'block' ? 'error' : 'field-note'}>
+                  {issue.message}
+                </p>
+              ))}
+              {photoCheck.crop && (
+                <div className="photo-crop">
+                  <img src={photoCheck.crop.preview} alt="Suggested crop" />
+                  <label className="checkline">
+                    <input type="checkbox" checked={useCrop} onChange={(e) => setUseCrop(e.target.checked)} />
+                    Use this crop
+                  </label>
+                  <p className="field-note">{photoCheck.crop.reason}</p>
+                </div>
+              )}
+            </div>
+          )}
 
           <ViewPicker slots={viewFiles} setSlots={setViewFiles} />
 

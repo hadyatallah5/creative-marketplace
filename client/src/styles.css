@@ -1987,4 +1987,27 @@ button.back-link:hover {
   gap: 0.5rem;
   font-size: 0.88rem;
   color: var(--muted);
+/* The photo pre-flight: the verdict under the image field, and the crop it offers. */
+.photo-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.photo-crop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+
+.photo-crop img {
+  width: 180px;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
 }
