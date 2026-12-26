@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
@@ -20,14 +19,6 @@ function normalizePhone(raw) {
     .replace(/[\s()\-.]/g, '');
   if (!/^\+?\d{7,15}$/.test(cleaned)) return null;
   return cleaned;
-}
-
-// The browser's buyer number, checked before it is hashed. Sixteen to 128 hex characters:
-// long enough that it cannot be guessed, and the same shape the client generates.
-function hashBuyerToken(raw) {
-  const token = String(raw ?? '').trim();
-  if (!/^[a-f0-9]{16,128}$/i.test(token)) return null;
-  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 function cleanText(value, max) {
@@ -64,9 +55,10 @@ function publicOrder(order, sellerId) {
   };
 }
 
-// POST /api/orders - a buyer's cash-on-delivery order. No account needed: a shop that
-// makes a first-time buyer register loses the sale, and the courier only needs a name and
-// a phone number to deliver.
+// POST /api/orders - a signed-in buyer's cash-on-delivery order. The account is what makes
+// the order belong to someone: the same person sees it again from any phone, and the shop
+// knows whose order it is. The courier still needs a name and a number for the doorstep,
+// so those stay on the order and are prefilled from the account.
 export async function createOrder(req, res, next) {
   try {
     const { items, buyerName, phone, address, note } = req.body || {};
@@ -117,7 +109,7 @@ export async function createOrder(req, res, next) {
     }
 
     const order = await Order.create({
-      buyerToken: hashBuyerToken(req.body?.buyerToken ?? req.get('x-buyer-token')),
+      buyer: req.user._id,
       buyerName: name,
       phone: tel,
       address: cleanText(address, 300),
@@ -133,15 +125,10 @@ export async function createOrder(req, res, next) {
   }
 }
 
-// GET /api/orders/buyer - the buyer's own order list. The browser sends the number it kept
-// from the first order in X-Buyer-Token; no account, no password, and no way to read anyone
-// else's orders without their number.
+// GET /api/orders/buyer - the signed-in user's own order list, from any device.
 export async function listBuyerOrders(req, res, next) {
   try {
-    const hash = hashBuyerToken(req.get('x-buyer-token'));
-    if (!hash) throw bad('This browser has no order history yet.');
-
-    const orders = await Order.find({ buyerToken: hash }).sort({ createdAt: -1 }).limit(100);
+    const orders = await Order.find({ buyer: req.user._id }).sort({ createdAt: -1 }).limit(100);
     return res.json({ orders: orders.map((order) => publicOrder(order)) });
   } catch (err) {
     return next(err);
