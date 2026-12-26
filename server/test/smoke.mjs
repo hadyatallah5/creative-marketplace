@@ -224,6 +224,78 @@ try {
   const missing = await json(await fetch(`${base}/api/products/000000000000000000000000`));
   check('GET unknown product -> 404', missing.status === 404);
 
+  // Cash on delivery: a guest orders, the server prices it from the shelf, the seller sees
+  // it, and the buyer cannot read the seller's order book.
+  const orderBody = {
+    buyerName: 'Smoke Buyer',
+    phone: '0100 123 4567',
+    address: '12 Nile St, Cairo',
+    items: [{ productId: readyId, qty: 2 }, { productId: readyId, qty: 1 }],
+  };
+  const placed = await json(
+    await fetch(`${base}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(orderBody),
+    })
+  );
+  check(
+    'POST /api/orders (guest) -> 201, one line with the merged quantity',
+    placed.status === 201 && placed.body?.order?.items?.length === 1 && placed.body.order.items[0].qty === 3,
+    `status ${placed.status}, lines ${placed.body?.order?.items?.length}, qty ${placed.body?.order?.items?.[0]?.qty}`
+  );
+  check(
+    'order total comes from the shelf price (3 x 1250)',
+    placed.body?.order?.total === 3750,
+    `total ${placed.body?.order?.total}`
+  );
+  check(
+    'order records the normalised phone and cash on delivery',
+    placed.body?.order?.phone === '01001234567' && placed.body?.order?.paymentMethod === 'cod'
+  );
+
+  const badPhone = await json(
+    await fetch(`${base}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...orderBody, phone: '123' }),
+    })
+  );
+  check('POST /api/orders with an unusable phone -> 400', badPhone.status === 400);
+
+  const emptyCart = await json(
+    await fetch(`${base}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...orderBody, items: [] }),
+    })
+  );
+  check('POST /api/orders with an empty cart -> 400', emptyCart.status === 400);
+
+  const sellerOrders = await json(
+    await fetch(`${base}/api/orders/mine`, { headers: { Authorization: `Bearer ${sellerToken}` } })
+  );
+  check(
+    'GET /api/orders/mine (seller) shows the order with the buyer number',
+    sellerOrders.status === 200 &&
+      sellerOrders.body.orders?.length === 1 &&
+      sellerOrders.body.orders[0].phone === '01001234567'
+  );
+
+  const buyerOrders = await json(
+    await fetch(`${base}/api/orders/mine`, { headers: { Authorization: `Bearer ${buyer.body.token}` } })
+  );
+  check('a buyer cannot read the seller order book -> 403', buyerOrders.status === 403);
+
+  const delivered = await json(
+    await fetch(`${base}/api/orders/${placed.body.order.id}/status`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${sellerToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'delivered' }),
+    })
+  );
+  check('PATCH order status -> delivered', delivered.status === 200 && delivered.body.order.status === 'delivered');
+
   const sampleGlb = await fetch(`${base}/static/models/astronaut.glb`);
   const sampleUsdz = await fetch(`${base}/static/models/astronaut.usdz`);
   check(
