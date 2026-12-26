@@ -23,8 +23,8 @@ export function setToken(token) {
 /**
  * Thin fetch wrapper. JSON by default; pass a FormData body for uploads.
  */
-export async function api(path, { method = 'GET', body, auth = true } = {}) {
-  const headers = {};
+export async function api(path, { method = 'GET', body, auth = true, headers: extraHeaders } = {}) {
+  const headers = { ...(extraHeaders || {}) };
   const token = getToken();
   if (auth && token) headers.Authorization = `Bearer ${token}`;
 
