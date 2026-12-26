@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import CameraView from '../components/CameraView.jsx';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
+import { useCart } from '../context/CartContext.jsx';
 
 const STATUS_LABEL = {
   pending: 'Preparing 3D model...',
@@ -20,6 +21,12 @@ const STATUS_LABEL = {
  */
 export default function ProductDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
+  const { add } = useCart();
+  // The quantity the buyer wants before anything goes in the cart, and one short line
+  // confirming it did: a button that changes nothing on screen reads as a broken button.
+  const [qty, setQty] = useState(1);
+  const [added, setAdded] = useState(false);
   const [product, setProduct] = useState(null);
   const [error, setError] = useState('');
   // The viewer is mounted as soon as the product arrives: the button that launches AR is
@@ -156,6 +163,58 @@ export default function ProductDetail() {
           <h1>{product.name}</h1>
           <p className="price-tag">{formatPrice(product.price)}</p>
           {product.description && <p className="detail-desc">{product.description}</p>}
+
+          {/* Buying: set the quantity, put it in the cart, or go straight to checkout.
+              Cash on delivery is the only way to pay, so there is no card form anywhere. */}
+          <div className="buy-box">
+            <div className="qty" role="group" aria-label="Quantity">
+              <button type="button" onClick={() => setQty((n) => Math.max(1, n - 1))} aria-label="Decrease quantity">
+                &minus;
+              </button>
+              <input
+                type="number"
+                min="1"
+                max="99"
+                inputMode="numeric"
+                value={qty}
+                onChange={(event) => {
+                  const next = Math.floor(Number(event.target.value));
+                  setQty(Number.isFinite(next) ? Math.min(99, Math.max(1, next)) : 1);
+                }}
+                aria-label="Quantity"
+              />
+              <button type="button" onClick={() => setQty((n) => Math.min(99, n + 1))} aria-label="Increase quantity">
+                +
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                add(product, qty);
+                setAdded(true);
+              }}
+            >
+              Add to cart
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                add(product, qty);
+                navigate('/checkout');
+              }}
+            >
+              Buy now
+            </button>
+          </div>
+          {added && (
+            <p className="muted device-note" role="status">
+              Added to your cart. <Link to="/cart">View cart</Link> or{' '}
+              <Link to="/checkout">check out</Link>.
+            </p>
+          )}
+          <p className="cod-note">Cash on delivery. You pay the courier when it arrives.</p>
 
           <ul className="facts">
             <li>
