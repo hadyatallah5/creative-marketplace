@@ -11,6 +11,7 @@ import SellerDashboard from './pages/SellerDashboard.jsx';
 import Cart from './pages/Cart.jsx';
 import Checkout from './pages/Checkout.jsx';
 import Orders from './pages/Orders.jsx';
+import MyOrders from './pages/MyOrders.jsx';
 import { initialOf } from './format.js';
 
 export default function App() {
@@ -39,6 +40,9 @@ export default function App() {
               <CartIcon size={18} />
               <span className="cart-link-label">Cart</span>
               {count > 0 && <span className="cart-count">{count}</span>}
+            </Link>
+            <Link to="/my-orders" className="btn btn-ghost btn-sm">
+              My orders
             </Link>
             {user ? (
               <>
@@ -85,6 +89,7 @@ export default function App() {
           <Route path="/products/:id" element={<ProductDetail />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/checkout" element={<Checkout />} />
+          <Route path="/my-orders" element={<MyOrders />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route element={<ProtectedRoute role="seller" />}>
@@ -112,6 +117,7 @@ export default function App() {
           <nav className="footer-links">
             <Link to="/">Products</Link>
             <Link to="/cart">Cart</Link>
+            <Link to="/my-orders">My orders</Link>
             {user?.role === 'seller' && <Link to="/seller">Dashboard</Link>}
             {user?.role === 'seller' && <Link to="/orders">Orders</Link>}
             {!user && <Link to="/login">Log in</Link>}
