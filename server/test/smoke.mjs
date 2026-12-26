@@ -224,23 +224,34 @@ try {
   const missing = await json(await fetch(`${base}/api/products/000000000000000000000000`));
   check('GET unknown product -> 404', missing.status === 404);
 
-  // Cash on delivery: a guest orders, the server prices it from the shelf, the seller sees
-  // it, and the buyer cannot read the seller's order book.
+  // Cash on delivery: an order belongs to the signed-in account, the server prices it from
+  // the shelf, the seller sees it in his order book, and the buyer sees it in his own list.
+  const buyerAuth = { 'Content-Type': 'application/json', Authorization: `Bearer ${buyer.body.token}` };
   const orderBody = {
     buyerName: 'Smoke Buyer',
     phone: '0100 123 4567',
     address: '12 Nile St, Cairo',
     items: [{ productId: readyId, qty: 2 }, { productId: readyId, qty: 1 }],
   };
-  const placed = await json(
+
+  const anonymous = await json(
     await fetch(`${base}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(orderBody),
     })
   );
+  check('POST /api/orders without signing in -> 401', anonymous.status === 401);
+
+  const placed = await json(
+    await fetch(`${base}/api/orders`, {
+      method: 'POST',
+      headers: buyerAuth,
+      body: JSON.stringify(orderBody),
+    })
+  );
   check(
-    'POST /api/orders (guest) -> 201, one line with the merged quantity',
+    'POST /api/orders (signed in) -> 201, one line with the merged quantity',
     placed.status === 201 && placed.body?.order?.items?.length === 1 && placed.body.order.items[0].qty === 3,
     `status ${placed.status}, lines ${placed.body?.order?.items?.length}, qty ${placed.body?.order?.items?.[0]?.qty}`
   );
@@ -257,7 +268,7 @@ try {
   const badPhone = await json(
     await fetch(`${base}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buyerAuth,
       body: JSON.stringify({ ...orderBody, phone: '123' }),
     })
   );
@@ -266,7 +277,7 @@ try {
   const emptyCart = await json(
     await fetch(`${base}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buyerAuth,
       body: JSON.stringify({ ...orderBody, items: [] }),
     })
   );
@@ -296,34 +307,26 @@ try {
   );
   check('PATCH order status -> delivered', delivered.status === 200 && delivered.body.order.status === 'delivered');
 
-  // A guest buyer has no account, so the browser's own number is what lists his orders
-  // again later. It must find his order, and it must not find anyone else's.
-  const buyerToken = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
-  const mineOrder = await json(
-    await fetch(`${base}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...orderBody, buyerName: 'Returning Buyer', buyerToken }),
-    })
-  );
-  check('POST /api/orders with a buyer token -> 201', mineOrder.status === 201);
-
+  // The buyer's own list follows the account, so it is the same from any device.
   const buyerList = await json(
-    await fetch(`${base}/api/orders/buyer`, { headers: { 'X-Buyer-Token': buyerToken } })
+    await fetch(`${base}/api/orders/buyer`, { headers: { Authorization: `Bearer ${buyer.body.token}` } })
   );
   check(
-    'GET /api/orders/buyer returns only this browser order',
-    buyerList.status === 200 && buyerList.body.orders?.length === 1 && buyerList.body.orders[0].buyerName === 'Returning Buyer',
+    'GET /api/orders/buyer returns the account own order',
+    buyerList.status === 200 && buyerList.body.orders?.length === 1 && buyerList.body.orders[0].buyerName === 'Smoke Buyer',
     `status ${buyerList.status}, count ${buyerList.body?.orders?.length}`
   );
 
-  const otherBuyer = await json(
-    await fetch(`${base}/api/orders/buyer`, { headers: { 'X-Buyer-Token': 'ffffffffffffffffffffffffffffffff' } })
+  const sellerBuyerList = await json(
+    await fetch(`${base}/api/orders/buyer`, { headers: { Authorization: `Bearer ${sellerToken}` } })
   );
-  check('another browser number sees no orders', otherBuyer.status === 200 && otherBuyer.body.orders?.length === 0);
+  check(
+    'the seller account has bought nothing, so its buyer list is empty',
+    sellerBuyerList.status === 200 && sellerBuyerList.body.orders?.length === 0
+  );
 
-  const noBuyerToken = await json(await fetch(`${base}/api/orders/buyer`));
-  check('GET /api/orders/buyer without a number -> 400', noBuyerToken.status === 400);
+  const anonymousList = await json(await fetch(`${base}/api/orders/buyer`));
+  check('GET /api/orders/buyer without signing in -> 401', anonymousList.status === 401);
 
   const sampleGlb = await fetch(`${base}/static/models/astronaut.glb`);
   const sampleUsdz = await fetch(`${base}/static/models/astronaut.usdz`);
