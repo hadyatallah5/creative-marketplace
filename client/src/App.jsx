@@ -1,5 +1,6 @@
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext.jsx';
+import { useCart } from './context/CartContext.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import CartIcon from './components/CartIcon.jsx';
 import Login from './pages/Login.jsx';
@@ -7,10 +8,14 @@ import Register from './pages/Register.jsx';
 import Products from './pages/Products.jsx';
 import ProductDetail from './pages/ProductDetail.jsx';
 import SellerDashboard from './pages/SellerDashboard.jsx';
+import Cart from './pages/Cart.jsx';
+import Checkout from './pages/Checkout.jsx';
+import Orders from './pages/Orders.jsx';
 import { initialOf } from './format.js';
 
 export default function App() {
   const { user, logout } = useAuth();
+  const { count } = useCart();
   const navigate = useNavigate();
 
   function handleLogout() {
@@ -30,6 +35,11 @@ export default function App() {
           </Link>
 
           <nav className="nav">
+            <Link to="/cart" className="cart-link" aria-label={`Cart, ${count} ${count === 1 ? 'item' : 'items'}`}>
+              <CartIcon size={18} />
+              <span className="cart-link-label">Cart</span>
+              {count > 0 && <span className="cart-count">{count}</span>}
+            </Link>
             {user ? (
               <>
                 <span className="user-chip" title={`${user.name} (${user.role})`}>
@@ -42,9 +52,14 @@ export default function App() {
                   </span>
                 </span>
                 {user.role === 'seller' && (
-                  <Link to="/seller" className="btn btn-primary btn-sm">
-                    Dashboard
-                  </Link>
+                  <>
+                    <Link to="/seller" className="btn btn-primary btn-sm">
+                      Dashboard
+                    </Link>
+                    <Link to="/orders" className="btn btn-secondary btn-sm">
+                      Orders
+                    </Link>
+                  </>
                 )}
                 <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
                   Log out
@@ -68,10 +83,13 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Products />} />
           <Route path="/products/:id" element={<ProductDetail />} />
+          <Route path="/cart" element={<Cart />} />
+          <Route path="/checkout" element={<Checkout />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route element={<ProtectedRoute role="seller" />}>
             <Route path="/seller" element={<SellerDashboard />} />
+            <Route path="/orders" element={<Orders />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -93,7 +111,9 @@ export default function App() {
           </div>
           <nav className="footer-links">
             <Link to="/">Products</Link>
+            <Link to="/cart">Cart</Link>
             {user?.role === 'seller' && <Link to="/seller">Dashboard</Link>}
+            {user?.role === 'seller' && <Link to="/orders">Orders</Link>}
             {!user && <Link to="/login">Log in</Link>}
             {!user && <Link to="/register">Register</Link>}
           </nav>
