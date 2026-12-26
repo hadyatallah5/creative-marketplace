@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
@@ -19,6 +20,14 @@ function normalizePhone(raw) {
     .replace(/[\s()\-.]/g, '');
   if (!/^\+?\d{7,15}$/.test(cleaned)) return null;
   return cleaned;
+}
+
+// The browser's buyer number, checked before it is hashed. Sixteen to 128 hex characters:
+// long enough that it cannot be guessed, and the same shape the client generates.
+function hashBuyerToken(raw) {
+  const token = String(raw ?? '').trim();
+  if (!/^[a-f0-9]{16,128}$/i.test(token)) return null;
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 function cleanText(value, max) {
@@ -108,6 +117,7 @@ export async function createOrder(req, res, next) {
     }
 
     const order = await Order.create({
+      buyerToken: hashBuyerToken(req.body?.buyerToken ?? req.get('x-buyer-token')),
       buyerName: name,
       phone: tel,
       address: cleanText(address, 300),
@@ -118,6 +128,21 @@ export async function createOrder(req, res, next) {
     });
 
     return res.status(201).json({ order: publicOrder(order) });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// GET /api/orders/buyer - the buyer's own order list. The browser sends the number it kept
+// from the first order in X-Buyer-Token; no account, no password, and no way to read anyone
+// else's orders without their number.
+export async function listBuyerOrders(req, res, next) {
+  try {
+    const hash = hashBuyerToken(req.get('x-buyer-token'));
+    if (!hash) throw bad('This browser has no order history yet.');
+
+    const orders = await Order.find({ buyerToken: hash }).sort({ createdAt: -1 }).limit(100);
+    return res.json({ orders: orders.map((order) => publicOrder(order)) });
   } catch (err) {
     return next(err);
   }
