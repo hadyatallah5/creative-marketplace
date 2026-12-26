@@ -4,11 +4,12 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 
 const router = Router();
 
-// A buyer places an order without an account: name, phone, cash on delivery.
-router.post('/', createOrder);
+// A signed-in buyer places an order: the account owns it, the courier gets a name and a
+// phone number, and there is nothing to pay until it arrives.
+router.post('/', requireAuth, createOrder);
 
-// The buyer's own order list, for the browser that placed the orders.
-router.get('/buyer', listBuyerOrders);
+// The buyer's own order list, from whichever phone or laptop they signed in on.
+router.get('/buyer', requireAuth, listBuyerOrders);
 
 // The seller's order book.
 router.get('/mine', requireAuth, requireRole('seller'), listMyOrders);
