@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import authRoutes from './routes/auth.routes.js';
 import productRoutes from './routes/product.routes.js';
+import orderRoutes from './routes/order.routes.js';
 import probeRoutes from './routes/probe.routes.js';
 import { errorHandler, notFound } from './middleware/error.js';
 import { findFileByName, openDownloadStreamByName } from './storage/gridfs.js';
@@ -50,6 +51,7 @@ export function createApp() {
   app.get('/api/health', (req, res) => res.json({ ok: true }));
   app.use('/api/auth', authRoutes);
   app.use('/api/products', productRoutes);
+  app.use('/api/orders', orderRoutes);
   // Diagnostic only; the router answers 404 unless PROBE_SECRET is set.
   app.use('/api/probe', probeRoutes);
 
