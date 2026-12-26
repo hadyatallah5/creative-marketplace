@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
-import { getBuyerToken } from '../buyer.js';
+import { useAuth } from '../context/AuthContext.jsx';
 
 // The seller's words are "new", "delivered" and "canceled". A buyer reads them as what is
 // happening to his parcel, so the page says it that way.
@@ -27,52 +27,33 @@ function when(value) {
 }
 
 /**
- * The buyer's own order book. A guest checkout has no account, so the orders are found
- * through the number this browser kept when the first order was placed. Close the tab,
- * come back tomorrow, and the orders are still here.
+ * The buyer's own order book. Orders belong to the account, not to the phone, so the same
+ * history is here whether he ordered on this laptop, his phone, or a friend's browser.
  */
 export default function MyOrders() {
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [hasToken, setHasToken] = useState(false);
-
-  async function load() {
-    const token = getBuyerToken({ create: false });
-    if (!token) {
-      setHasToken(false);
-      setLoading(false);
-      return;
-    }
-    setHasToken(true);
-    try {
-      const data = await api('/orders/buyer', {
-        auth: false,
-        headers: { 'X-Buyer-Token': token },
-      });
-      setOrders(data.orders || []);
-      setError('');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
 
   useEffect(() => {
-    load();
+    api('/orders/buyer')
+      .then((data) => {
+        setOrders(data.orders || []);
+        setError('');
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
   }, []);
 
   if (loading) return <p className="loading">Loading your orders...</p>;
 
-  if (!hasToken || orders.length === 0) {
+  if (orders.length === 0) {
     return (
       <section className="empty">
         <h2>No orders yet</h2>
         <p>
-          {hasToken
-            ? 'Orders you place from this browser appear here, with their status until they arrive.'
-            : 'When you place an order from this browser, it is kept here with its status until it arrives.'}
+          Orders you place with this account appear here, with their status until they arrive.
         </p>
         <Link to="/" className="btn btn-primary">
           Browse products
@@ -91,7 +72,7 @@ export default function MyOrders() {
       <div className="page-head">
         <h1>My orders</h1>
         <p className="lede">
-          Every order you placed from this browser, newest first. Cash on delivery.
+          Every order you placed with this account, newest first. Cash on delivery.
         </p>
       </div>
 
