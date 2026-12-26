@@ -1528,3 +1528,412 @@ input[type='file']::file-selector-button {
 
 /* A word instead of a symbol for recentring: some phones have no glyph for it. */
 .cam-ctl-word { font-size: 0.8rem; font-weight: 600; }
+
+/* ------------------------------------------------------- cart and checkout */
+
+/* The cart sits in the header on every page: a buyer can put something in it, wander off,
+   and find it still there. The count is the only thing that changes size. */
+.cart-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.cart-link:hover {
+  border-color: var(--sky-300);
+  color: var(--sky-700);
+}
+
+.cart-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--sky-500);
+  color: var(--white);
+  font-size: 0.74rem;
+  font-weight: 750;
+}
+
+/* Buying controls on the product page. */
+.buy-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 1.1rem 0 0.5rem;
+  padding: 0.9rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.qty {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--white);
+}
+
+.qty button {
+  width: 2.3rem;
+  min-height: 2.5rem;
+  border: 0;
+  background: var(--sky-100);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.qty button:hover {
+  background: var(--sky-200);
+}
+
+.qty input {
+  width: 3rem;
+  min-height: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  text-align: center;
+  font-size: 0.98rem;
+  font-weight: 650;
+  -moz-appearance: textfield;
+}
+
+.qty input:focus {
+  box-shadow: none;
+}
+
+.qty input::-webkit-outer-spin-button,
+.qty input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.cod-note {
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.cod-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.cod-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Cart and checkout share one two-column layout: the lines on the left, the total on the
+   right, and on a phone the total drops underneath. */
+.checkout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: clamp(1rem, 0.8rem + 1vw, 1.75rem);
+  align-items: start;
+}
+
+.cart-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.cart-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  gap: 0.9rem;
+  align-items: center;
+  padding: 0.75rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.cart-thumb {
+  display: block;
+  width: 88px;
+  height: 88px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--sky-100);
+}
+
+.cart-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cart-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.cart-name {
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.cart-name:hover {
+  color: var(--sky-700);
+}
+
+.cart-unit {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.cart-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.35rem;
+}
+
+.cart-line-total {
+  margin: 0;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.cart-summary {
+  position: sticky;
+  top: 88px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.cart-summary h2 {
+  font-size: 1.05rem;
+}
+
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.92rem;
+  padding: 0.25rem 0;
+}
+
+.summary-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.2rem 0 0.6rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+  font-weight: 800;
+  font-size: 1.05rem;
+}
+
+/* The order is in: say the number, the phone it will be confirmed on, and the amount the
+   courier will collect. */
+.order-success {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: clamp(1.2rem, 1rem + 1.5vw, 2rem);
+  background: var(--ok-bg);
+  border: 1px solid #b9e6c9;
+  border-radius: var(--radius-xl);
+  color: var(--ok-ink);
+}
+
+.order-success h1 {
+  color: var(--ok-ink);
+}
+
+.order-success p {
+  margin: 0;
+}
+
+.order-success .cod-note {
+  color: var(--ok-ink);
+  opacity: 0.85;
+}
+
+.order-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.order-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.92rem;
+}
+
+/* The seller's order book. */
+.order-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: clamp(1rem, 0.9rem + 0.6vw, 1.4rem);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+
+.order-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.order-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 1.08rem;
+}
+
+.order-head p {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+}
+
+.order-total {
+  margin: 0;
+  font-weight: 800;
+  font-size: 1.08rem;
+}
+
+.status-pill {
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: var(--sky-100);
+  color: var(--sky-700);
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.status-delivered {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.status-canceled {
+  background: var(--bad-bg);
+  color: var(--bad-ink);
+}
+
+.order-buyer {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+}
+
+.order-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+button.back-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+button.back-link:hover {
+  color: var(--sky-700);
+}
+
+@media (max-width: 820px) {
+  .checkout-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cart-summary {
+    position: static;
+  }
+}
+
+@media (max-width: 560px) {
+  .cart-link-label {
+    display: none;
+  }
+
+  .cart-row {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .cart-thumb {
+    width: 64px;
+    height: 64px;
+  }
+
+  .cart-line-total {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .buy-box {
+    padding: 0.8rem;
+  }
+
+  .buy-box .btn {
+    flex: 1 1 100%;
+  }
+}
