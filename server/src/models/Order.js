@@ -43,6 +43,12 @@ const orderSchema = new mongoose.Schema(
     paymentMethod: { type: String, enum: ['cod'], default: 'cod' },
 
     status: { type: String, enum: ORDER_STATUSES, default: 'new', index: true },
+
+    // A buyer has no account, so the order remembers a hash of the long random number the
+    // buyer's browser keeps. That number is the only thing that can list these orders again,
+    // and it is stored hashed so a copy of the database cannot be used to read anyone's
+    // order history.
+    buyerToken: { type: String, default: null, index: true },
   },
   { timestamps: true }
 );
