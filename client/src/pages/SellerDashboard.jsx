@@ -64,7 +64,9 @@ function ViewPicker({ slots, setSlots, savedCount = 0 }) {
       <p className="field-note">
         Pick up to four photos of the same product in one go; they are assigned front, left,
         right, back in the order you pick them. Change a label or drop a photo below if the
-        order is wrong. Leave it empty and the model is built from the main photo alone.
+        order is wrong. Leave it empty and the model is built from the main photo alone. Only
+        a multi-view generator uses these angles; when a build runs on a single-photo
+        generator they are saved with the listing but not used.
         {savedCount > 0 ? ` This listing already has ${savedCount} angle${savedCount > 1 ? 's' : ''} saved.` : ''}
       </p>
       {slots.length > 0 && (
