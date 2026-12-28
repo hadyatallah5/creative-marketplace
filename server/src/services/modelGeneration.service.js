@@ -354,7 +354,19 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
 
  // The Space providers to try, best first, then the fallback. The parts builder needs no GPU
  // and is reached by falling through the whole chain.
- const chain = PROVIDER === 'parts' ? [] : [PROVIDER, ...FALLBACK_PROVIDERS.filter((name) => SPACE_IDS[name])];
+ //
+ // TRELLIS.2 always gets the first attempt, whatever MODEL_PROVIDER says. The variable was
+ // pinning the whole chain to InstantMesh on the deployed service, which is how every model
+ // came out of the coarser generator while the better one was never asked: the table Hady
+ // looked at was an InstantMesh model with no fallback recorded, because InstantMesh was
+ // simply first. MODEL_PROVIDER now names the provider to try after TRELLIS.2 rather than the
+ // one to try before it, so the pin can still put InstantMesh next in line but cannot keep
+ // TRELLIS.2 out of the chain. When it names trellis2, or is unset, the chain is as it was.
+ const PREFERRED = 'trellis2';
+ const chain =
+ PROVIDER === 'parts'
+ ? []
+ : [...new Set([PREFERRED, PROVIDER, ...FALLBACK_PROVIDERS])].filter((name) => SPACE_IDS[name]);
 
  let provider = PROVIDER;
  let slot = null;
