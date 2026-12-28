@@ -169,11 +169,23 @@ const CUTOUT_MAX_KEEP = 0.97; // more than this means we removed nothing
 // single tolerance around the border colour stops at the first step and leaves the core as a
 // slab under the product. The fill may instead creep along a smooth gradient, but only while
 // it stays light and neutral - which is what a shadow is and a product is not.
-const SHADOW_DEPTH = 110; // how far below the backdrop brightness a shadow may sit
-const SHADOW_NEUTRAL = 6; // widest channel spread still treated as a grey shadow
+// A cast shadow under a seat is not a faint rim: it can be a heavy grey pool that fills the
+// whole space under the product. So the pass has no brightness ceiling of its own. The one
+// pixel it must never take is one dark enough to be part of the product - a black leg, a
+// foot, the gap under a dark base - and that is what the floor is for.
+const SHADOW_DARK_FLOOR = 18; // darker than this is the product's own black, never shadow
+const SHADOW_NEUTRAL = 8; // widest channel spread still treated as a grey shadow
 const SHADOW_MIN_DROP = 10; // a shadow is at least this much darker than the backdrop
-const SHADOW_KEPT_LIMIT = 0.15; // the shadow pass may not take more than this share of the product
-const SHADOW_REACH = 0.045; // how far the shadow pass may creep, as a share of the short side
+// Colour alone cannot tell a shadow from a black sofa or a chrome frame: both are dark and
+// neutral. Structure can, and the difference is texture. A shadow is a smooth, low-frequency
+// pool - across any three-by-three patch it varies by a couple of levels. A product's edge
+// does not: even a plain grey fabric changes by tens of levels inside that window, and a
+// black leg against a white backdrop changes by hundreds. So the pass may only take pixels
+// that sit in a locally flat patch. That is what keeps a dark or neutral product whole, and
+// its silhouette unchewed, while a heavy cast shadow still leaves.
+const SHADOW_FLATNESS = Number(process.env.PHOTO_SHADOW_FLATNESS || 7); // widest brightness range inside a 3x3 patch still treated as shadow
+const SHADOW_STEP = Number(process.env.PHOTO_SHADOW_STEP || 4); // a shadow fades; it never jumps this much between neighbours
+const SHADOW_KEPT_LIMIT = Number(process.env.PHOTO_SHADOW_LIMIT || 0.75); // the shadow pass may not take more than this share of the product
 
 export function cutoutMemoryMb() {
   return Math.round(process.memoryUsage().rss / (1024 * 1024));
@@ -275,21 +287,59 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
       // connected to the backdrop. A sage fabric spreads about 12 across its channels and a
       // dark underside sits below the depth limit, so neither is ever taken.
       const brightness = (r + g + b) / 3;
-      // A shadow is darker than the backdrop but nowhere near black, and it is neutral. A
-      // white panel or a pale seat that happens to sit on white is neither: it is the same
-      // brightness as the backdrop, so the drop test alone leaves it alone.
+      // A shadow is darker than the backdrop and neutral. A white panel or a pale seat that
+      // happens to sit on white is neither: it is the same brightness as the backdrop, so the
+      // drop test alone leaves it alone, however pale the product is.
       if (brightness > bgBrightness - SHADOW_MIN_DROP) return false;
-      if (brightness < bgBrightness - SHADOW_DEPTH) return false;
+      // The floor is the product's own black: a leg, a foot, a dark base. Never taken.
+      if (brightness < SHADOW_DARK_FLOOR) return false;
       return Math.max(r, g, b) - Math.min(r, g, b) <= SHADOW_NEUTRAL;
     };
 
-    // The shadow pass creeps only a short way in from the backdrop: a contact shadow is a
-    // skirt a few dozen pixels wide, while a light product is a plateau whose inside is far
-    // from the border. The reach is what keeps a white or pale product intact.
-    const shadowReach = Math.max(8, Math.round(Math.min(width, height) * SHADOW_REACH));
+    // Photo noise is a few levels either way, so "flat" has to be judged on a blurred copy:
+    // at full resolution a smooth shadow looks as rough as a cream bezel and the fill comes out
+    // speckled. smooth[] is a 3x3 mean of brightness; both the flatness test and the step test
+    // read it, and the mask is still written at full resolution.
+    const smooth = new Float32Array(total);
+    for (let y = 0; y < height; y += 1) {
+      const y0 = y > 0 ? y - 1 : 0;
+      const y1 = y < height - 1 ? y + 1 : height - 1;
+      for (let x = 0; x < width; x += 1) {
+        const x0 = x > 0 ? x - 1 : 0;
+        const x1 = x < width - 1 ? x + 1 : width - 1;
+        let sum = 0;
+        for (let yy = y0; yy <= y1; yy += 1) {
+          for (let xx = x0; xx <= x1; xx += 1) {
+            const i = (yy * width + xx) * channels;
+            sum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+          }
+        }
+        smooth[y * width + x] = sum / ((y1 - y0 + 1) * (x1 - x0 + 1));
+      }
+    }
+    // How flat is the photo around each pixel? Brightness range over the 3x3 patch of the
+    // blurred copy, which is what separates a shadow (flat) from any product edge (not flat).
+    const flatness = new Uint8Array(total);
+    for (let y = 0; y < height; y += 1) {
+      const y0 = y > 0 ? y - 1 : 0;
+      const y1 = y < height - 1 ? y + 1 : height - 1;
+      for (let x = 0; x < width; x += 1) {
+        const x0 = x > 0 ? x - 1 : 0;
+        const x1 = x < width - 1 ? x + 1 : width - 1;
+        let lo = 255;
+        let hi = 0;
+        for (let yy = y0; yy <= y1; yy += 1) {
+          for (let xx = x0; xx <= x1; xx += 1) {
+            const v = smooth[yy * width + xx];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        }
+        flatness[y * width + x] = Math.round(hi - lo);
+      }
+    }
     const flood = (useShadow, seedMask) => {
       const mask = seedMask ? Uint8Array.from(seedMask) : new Uint8Array(total);
-      const depth = new Uint8Array(total);
       const queue = new Int32Array(total);
       let head = 0;
       let tail = 0;
@@ -329,13 +379,20 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
         }
         const x = p % width;
         const y = (p - x) / width;
+        const here = smooth[p];
         const take = (n) => {
           if (mask[n]) return;
-          const next = depth[p] + 1;
-          if (useShadow && next > shadowReach) return;
           if (!accepts(n, useShadow)) return;
+          if (useShadow) {
+            if (flatness[n] > SHADOW_FLATNESS) return;
+            // A shadow fades smoothly out of the backdrop. A product edge is a jump, so a
+            // step guard stops the fill at the outline instead of walking into a pale,
+            // near-flat surface that sits a few levels above the shadow (a cream bezel, a
+            // white stone base). Without it the flatness rule alone punches holes in them.
+            const step = Math.abs(smooth[n] - here);
+            if (step > SHADOW_STEP) return;
+          }
           mask[n] = 1;
-          depth[n] = next;
           queue[tail] = n;
           tail += 1;
         };
@@ -374,7 +431,38 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
       }
     }
     const isBackground = chosen.mask;
-    const visited = chosen.seen;
+    // 3b. Despeckle. A white product on a white backdrop is only a few levels away from the
+    // background, so the fill can leak into flat patches of it and leave pinholes - a speckled
+    // stone base comes back speckled with holes. Two rules, both only for pixels that are
+    // enclosed by product: eight neighbours around it, and a wider 5x5 window where the fill
+    // has to be surrounded on most sides. A real shadow skirt is open to the backdrop, so
+    // neither rule touches it.
+    for (let pass = 0; pass < 4; pass += 1) {
+      const before = Uint8Array.from(isBackground);
+      for (let y = 2; y < height - 2; y += 1) {
+        for (let x = 2; x < width - 2; x += 1) {
+          const p = y * width + x;
+          if (!before[p]) continue;
+          let ring = 0;
+          for (let dy = -1; dy <= 1; dy += 1) {
+            for (let dx = -1; dx <= 1; dx += 1) {
+              if (dx === 0 && dy === 0) continue;
+              if (!before[p + dy * width + dx]) ring += 1;
+            }
+          }
+          let wide = 0;
+          for (let dy = -2; dy <= 2; dy += 1) {
+            for (let dx = -2; dx <= 2; dx += 1) {
+              if (dx === 0 && dy === 0) continue;
+              if (!before[p + dy * width + dx]) wide += 1;
+            }
+          }
+          if (ring >= 6 || wide >= 18) isBackground[p] = 0;
+        }
+      }
+    }
+    let visited = 0;
+    for (let p = 0; p < total; p += 1) if (isBackground[p]) visited += 1;
 
     // 4. Did that leave something sensible in the middle?
     const kept = 1 - visited / total;

@@ -285,6 +285,15 @@ async function generateWithHunyuan(app, imagePath, extraViews) {
  * views (Hunyuan only) are extra root-relative image paths: front/back/left/right.
  * @returns {Promise<{ modelUrl: string, modelUrlIos: string | null }>}
  */
+/** Thrown when the fast fallback would have been stored as a product's model. */
+export class FallbackSkippedError extends Error {
+ constructor(message, { retryAt = null } = {}) {
+ super(message);
+ this.name = 'FallbackSkippedError';
+ this.retryAt = retryAt || null;
+ }
+}
+
 export async function generateModelFromImage({ imageUrl, productId, views = null, maxAttempts }) {
  if (PROVIDER !== 'parts' && !process.env.HF_TOKEN) {
  throw new Error(
@@ -335,6 +344,14 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // A real generation costs the account a slot from today's allowance, so the slot is
  // taken before the Space is called. When there is none left, the seller still gets a
  // model: the parts path builds one now, and nothing is spent.
+ // The fast parts builder used to be a silent last resort. When the day's real generations
+ // were gone, every product after the first came out as the same generic block, and that
+ // block was stored as the product's model - so a buyer saw a block where the photo showed a
+ // chair. It is never stored as a product's model now: the product keeps its photo and reads
+ // "model not ready yet" until a real model is built. MODEL_FAST_FALLBACK=on brings the old
+ // behaviour back for internal testing only.
+ const FAST_FALLBACK_STORED = (process.env.MODEL_FAST_FALLBACK || 'off').toLowerCase() === 'on';
+
  // The Space providers to try, best first, then the fallback. The parts builder needs no GPU
  // and is reached by falling through the whole chain.
  const chain = PROVIDER === 'parts' ? [] : [PROVIDER, ...FALLBACK_PROVIDERS.filter((name) => SPACE_IDS[name])];
@@ -345,6 +362,11 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  slot = await reserveRun({ provider, productId });
  if (!slot.ok) {
  console.warn(`[model-generation] product ${productId}: ${slot.message}`);
+ if (!FAST_FALLBACK_STORED) {
+ // No real generation left today. The product stays without a model rather than
+ // wearing a generic block: it keeps its photo and says the model is not ready.
+ throw new FallbackSkippedError(NO_MODEL_SPENT_MESSAGE(slot.resetsAt || null), { retryAt: slot.resetsAt || null });
+ }
  provider = 'parts';
  }
  }
@@ -449,6 +471,12 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  if (!/quota/i.test(String(err.message || ''))) {
  // Not the allowance: every Space let us down. The product still gets a model, and the
  // seller gets one plain line saying which one it is.
+ if (!FAST_FALLBACK_STORED) {
+ console.warn(
+ `[model-generation] product ${productId}: no Space delivered after ${tries} attempt(s) (${err.message}); storing no model`
+ );
+ throw new FallbackSkippedError(REAL_MODEL_MISSED_MESSAGE);
+ }
  console.warn(
  `[model-generation] product ${productId}: no Space delivered after ${tries} attempt(s) (${err.message}); building the fast model instead`
  );
@@ -459,6 +487,13 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  // The Space itself says the day's GPU is gone. Believe it, write the day off, and build
  // the fast model so the seller is not left with nothing.
  const spent = await markDaySpent({ reason: err.message, resetsAt: parseReset(err.message) });
+ if (!FAST_FALLBACK_STORED) {
+ console.warn(
+ `[model-generation] product ${productId}: GPU quota gone (${err.message}); storing no model, ` +
+ `real generations back after ${spent.resetsAt.toISOString()}`
+ );
+ throw new FallbackSkippedError(NO_MODEL_SPENT_MESSAGE(spent.resetsAt), { retryAt: spent.resetsAt });
+ }
  console.warn(
  `[model-generation] product ${productId}: GPU quota gone (${err.message}); ` +
  `building the fast model instead, real generations back after ${spent.resetsAt.toISOString()}`
@@ -628,6 +663,21 @@ export const REAL_GENERATION_SPENT_MESSAGE = (resetsAt) => {
  return `Today's real 3D generation is used, so this is the fast version. Real ones come back after ${when}.`;
 };
 
+// What a buyer and the seller read while a product has no model at all: the photo is the
+// product until a real model exists. The fast block is never shown in its place.
+export const NO_MODEL_MESSAGE = 'The 3D model is not ready yet. This product shows its photo until the model is built.';
+
+export const NO_MODEL_SPENT_MESSAGE = (resetsAt) => {
+ if (!resetsAt) return NO_MODEL_MESSAGE;
+ const when = new Intl.DateTimeFormat('en-GB', {
+ timeZone: process.env.GENERATION_TIMEZONE || 'Africa/Cairo',
+ hour: '2-digit',
+ minute: '2-digit',
+ hour12: false,
+ }).format(new Date(resetsAt));
+ return `The 3D model is not ready yet. Today's free generation is used, so it cannot be built before ${when}. The photo is what buyers see until then.`;
+};
+
 export const DEFERRED_MESSAGE =
   'The free model pool is used up for today, so this build was not started. Try again tomorrow.';
 
@@ -768,7 +818,15 @@ async function runGeneration(productId, claimId, { maxAttempts = FIRST_ATTEMPTS 
     const message = String(err.message || err).slice(0, MAX_ERROR_LENGTH);
 
 
-    if (err?.name === 'QuotaExhaustedError') {
+    if (err?.name === 'FallbackSkippedError') {
+ // No model at all is better than a generic block wearing this product's name. The
+ // product keeps its photo, and the client reads "model not ready yet" from the status.
+ await finish(
+ { modelStatus: 'no_model', modelError: null, modelNotice: String(err.message || err).slice(0, MAX_ERROR_LENGTH) },
+ { countAttempt: false }
+ );
+ console.warn(`[model-generation] product ${productId} has no model: ${err.message}`);
+ } else if (err?.name === 'QuotaExhaustedError') {
       // Our own daily allowance is gone. There is nothing to wait for today.
       await finish({ modelStatus: 'deferred', modelError: message }, { countAttempt: false });
       console.warn(`[model-generation] product ${productId} deferred: ${message}`);

@@ -1,6 +1,19 @@
 import mongoose from 'mongoose';
 
-export const MODEL_STATUSES = ['pending', 'processing', 'ready', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo'];
+export const MODEL_STATUSES = [
+  'pending',
+  'processing',
+  'ready',
+  'failed',
+  'deferred',
+  'waiting',
+  'needs_parts',
+  'needs_photo',
+  // No model at all, on purpose: the real generation was spent or refused and the fast
+  // fallback is not stored as a product's model. The product shows its photo and the page
+  // reads "model not ready yet" until a real model is built.
+  'no_model',
+];
 
 const productSchema = new mongoose.Schema(
   {
