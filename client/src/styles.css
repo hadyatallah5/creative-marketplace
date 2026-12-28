@@ -1239,8 +1239,42 @@ input[type='file']::file-selector-button {
     border-radius: 10px;
   }
 
+  /* One row, never two. The header is the first thing he sees on his phone, and a wrapped
+     header reads as broken: the brand drops onto its own line and "Log out" falls off the
+     bottom. Everything stays on one line and shrinks instead of wrapping. */
+  .header-inner {
+    flex-wrap: nowrap;
+    gap: 0.4rem;
+  }
+
+  .brand {
+    flex: 0 0 auto;
+    gap: 0;
+  }
+
+  .brand-word {
+    display: none;
+  }
+
   .nav {
-    gap: 0.35rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 0.3rem;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+
+  .nav > * {
+    flex: 0 0 auto;
+  }
+
+  .cart-link {
+    padding: 0.3rem 0.45rem;
+    gap: 0.25rem;
+  }
+
+  .cart-link-label {
+    display: none;
   }
 
   .user-chip {
@@ -1248,9 +1282,10 @@ input[type='file']::file-selector-button {
   }
 
   .btn-sm {
-    min-height: 40px;
-    padding: 0.4rem 0.75rem;
-    font-size: 0.82rem;
+    min-height: 38px;
+    padding: 0.35rem 0.55rem;
+    font-size: 0.78rem;
+    white-space: nowrap;
   }
 
   .grid {
@@ -1533,6 +1568,11 @@ input[type='file']::file-selector-button {
 
 /* The cart sits in the header on every page: a buyer can put something in it, wander off,
    and find it still there. The count is the only thing that changes size. */
+.orders-icon,
+.logout-icon {
+  display: none;
+}
+
 .cart-link {
   display: inline-flex;
   align-items: center;
@@ -1987,6 +2027,8 @@ button.back-link:hover {
   gap: 0.5rem;
   font-size: 0.88rem;
   color: var(--muted);
+}
+
 /* The photo pre-flight: the verdict under the image field, and the crop it offers. */
 .photo-check {
   display: flex;
@@ -2010,4 +2052,77 @@ button.back-link:hover {
   height: auto;
   border-radius: 8px;
   border: 1px solid #e5e7eb;
+}
+
+/* Below about 430px there is not enough width for six labels in one row: the logo, the cart,
+   "My orders", Dashboard, Orders and "Log out" come to more than the screen. The two shop
+   shortcuts keep their icons and lose their words; the seller buttons and "Log out" keep
+   theirs. Nothing is hidden and nothing overlaps. */
+@media (max-width: 430px) {
+  .header-inner {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+    gap: 0.3rem;
+  }
+
+  .nav {
+    gap: 0.22rem;
+  }
+
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+  }
+
+  .orders-icon {
+    display: block;
+  }
+
+  .orders-link-label {
+    display: none;
+  }
+
+  .cart-link {
+    padding: 0.28rem 0.34rem;
+  }
+
+  /* The two icon-only links keep a pill outline so they still read as buttons rather than
+     stray glyphs next to the logo. */
+  .orders-link {
+    padding: 0.28rem 0.36rem;
+    min-height: 36px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--white);
+  }
+
+  .orders-icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .btn-sm {
+    padding: 0.3rem 0.42rem;
+    font-size: 0.72rem;
+  }
+}
+
+/* A 320px phone is the last case: "Log out" is the one label that can go, and the icon says
+   the same thing. Everything else keeps its word. */
+@media (max-width: 350px) {
+  .logout-icon {
+    display: block;
+  }
+
+  .logout-label {
+    display: none;
+  }
+
+  .logout-btn {
+    padding: 0.28rem 0.36rem;
+    min-height: 36px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--white);
+  }
 }

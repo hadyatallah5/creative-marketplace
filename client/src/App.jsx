@@ -32,7 +32,7 @@ export default function App() {
             <span className="brand-mark">
               <CartIcon size={20} />
             </span>
-            Creative
+            <span className="brand-word">Creative</span>
           </Link>
 
           <nav className="nav">
@@ -41,8 +41,13 @@ export default function App() {
               <span className="cart-link-label">Cart</span>
               {count > 0 && <span className="cart-count">{count}</span>}
             </Link>
-            <Link to="/my-orders" className="btn btn-ghost btn-sm">
-              My orders
+            <Link to="/my-orders" className="btn btn-ghost btn-sm orders-link" aria-label="My orders" title="My orders">
+              <svg className="orders-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 3h12l1.2 4H4.8L6 3Z" />
+                <path d="M5 7v13h14V7" />
+                <path d="M9 11h6" />
+              </svg>
+              <span className="orders-link-label">My orders</span>
             </Link>
             {user ? (
               <>
@@ -65,8 +70,19 @@ export default function App() {
                     </Link>
                   </>
                 )}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
-                  Log out
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm logout-btn"
+                  onClick={handleLogout}
+                  aria-label="Log out"
+                  title="Log out"
+                >
+                  <svg className="logout-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" />
+                    <path d="M10 8l-4 4 4 4" />
+                    <path d="M6 12h9" />
+                  </svg>
+                  <span className="logout-label">Log out</span>
                 </button>
               </>
             ) : (
