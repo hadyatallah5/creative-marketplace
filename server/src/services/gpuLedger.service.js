@@ -15,7 +15,12 @@
 import mongoose from 'mongoose';
 
 const TZ = process.env.GENERATION_TIMEZONE || 'Africa/Cairo';
-export const DAILY_BUDGET = Number(process.env.GENERATION_DAILY_BUDGET || 2);
+// The real ceiling is Hugging Face's, not ours: a free account gets about five minutes of
+// ZeroGPU a day, per account rather than per Space. A measured TRELLIS run on 28 Dec took
+// 25.4s of wall clock including queue, so 300s supports about seven runs with a margin for
+// queueing and failed attempts: 300 / (25.4 x 1.5) = 7.8, rounded down. Two a day was a
+// guess made before that was measured, and it was leaving most of the free allowance unused.
+export const DAILY_BUDGET = Number(process.env.GENERATION_DAILY_BUDGET || 7);
 
 const entrySchema = new mongoose.Schema(
   {
@@ -188,6 +193,13 @@ export async function reserveRun({ provider, productId, now = new Date() }) {
       $setOnInsert: { day, budget: DAILY_BUDGET, used: 0, spent: false, resetsAt: nextMidnight(now) },
     },
     { upsert: true }
+  );
+  // A day already written down keeps the budget it was created with, so raising the default
+  // would otherwise only take effect tomorrow. Raise a live day's budget in place; never
+  // lower one, and never touch a day that is already written off.
+  await LedgerDay.updateOne(
+    { day, spent: false, budget: { $lt: DAILY_BUDGET } },
+    { $set: { budget: DAILY_BUDGET } }
   );
 
   const entryKey = `${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`;
