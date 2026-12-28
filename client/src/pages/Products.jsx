@@ -57,6 +57,9 @@ export default function Products() {
                 </Link>
                 {product.description && <p className="product-desc">{product.description}</p>}
                 <p className="product-price">{formatPrice(product.price)}</p>
+                {product.modelStatus === 'no_model' && (
+                  <p className="model-note">Model not ready yet. The photo is the product for now.</p>
+                )}
 
                 <div className="product-actions">
                   <Link to={href} className="btn btn-secondary btn-sm">

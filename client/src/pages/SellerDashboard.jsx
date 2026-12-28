@@ -30,6 +30,8 @@ const STATUS_TEXT = {
   // The pool is refusing right now; the product retries itself one attempt at a time.
   waiting: 'waiting for the model pool',
   needs_parts: 'needs a description (paste parts JSON or retry)',
+  // No model stored at all. The fast block is not saved as a product's model any more.
+  no_model: 'model not ready yet',
 };
 
 

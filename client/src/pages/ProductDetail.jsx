@@ -13,6 +13,9 @@ const STATUS_LABEL = {
   waiting: '3D model coming soon',
   needs_parts: '3D model not built yet',
   needs_photo: '3D model needs a better photo',
+  // No model at all: the real generation was spent or refused, and the fast block is never
+  // stored in its place. The product shows its photo.
+  no_model: 'Model not ready yet',
 };
 
 /**

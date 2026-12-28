@@ -1087,6 +1087,20 @@ input[type='file']::file-selector-button {
   color: #4b5563;
 }
 
+/* No model stored at all: the fast block is never saved as a product's model, so the product
+   keeps its photo and says so plainly. */
+.pill-no_model {
+  background: #eef1f6;
+  color: #4b5563;
+}
+
+.model-note {
+  margin: 0.1rem 0 0.35rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 .row-actions {
   display: flex;
   align-items: center;
