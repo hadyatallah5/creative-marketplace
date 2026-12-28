@@ -160,10 +160,20 @@ export async function cropScreenshotFrame(inputPath, outputPath) {
 // ---------------------------------------------------------------------------
 
 const CUTOUT_MAX_SIDE = 1400; // cap before touching pixels: 1400x1400 RGB is ~5.9 MB
-const CUTOUT_TOLERANCE = 34; // per-channel distance from the border colour that still counts as background
+const CUTOUT_TOLERANCE = 10; // per-channel distance from the border colour the plain fill may take
+const BORDER_TOLERANCE = 34; // how close to one colour the border must be to be treated as a backdrop
 const CUTOUT_UNIFORM_BORDER = 0.8; // this much of the border must be that one colour, or we refuse
 const CUTOUT_MIN_KEEP = 0.02; // less than this left in the middle means we ate the product
 const CUTOUT_MAX_KEEP = 0.97; // more than this means we removed nothing
+// A soft contact shadow is not one colour: it fades from the backdrop into a grey core, so a
+// single tolerance around the border colour stops at the first step and leaves the core as a
+// slab under the product. The fill may instead creep along a smooth gradient, but only while
+// it stays light and neutral - which is what a shadow is and a product is not.
+const SHADOW_DEPTH = 110; // how far below the backdrop brightness a shadow may sit
+const SHADOW_NEUTRAL = 6; // widest channel spread still treated as a grey shadow
+const SHADOW_MIN_DROP = 10; // a shadow is at least this much darker than the backdrop
+const SHADOW_KEPT_LIMIT = 0.15; // the shadow pass may not take more than this share of the product
+const SHADOW_REACH = 0.045; // how far the shadow pass may creep, as a share of the short side
 
 export function cutoutMemoryMb() {
   return Math.round(process.memoryUsage().rss / (1024 * 1024));
@@ -226,6 +236,7 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
     const bgR = medianOf(ringR);
     const bgG = medianOf(ringG);
     const bgB = medianOf(ringB);
+    const bgBrightness = (bgR + bgG + bgB) / 3;
 
     // 2. Is that border actually one colour? A room wall behind a chair often is not.
     const near = (i) =>
@@ -234,7 +245,7 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
     for (let k = 0; k < ringR.length; k += 1) {
       if (
         Math.abs(ringR[k] - bgR) + Math.abs(ringG[k] - bgG) + Math.abs(ringB[k] - bgB) <=
-        CUTOUT_TOLERANCE * 3
+        BORDER_TOLERANCE * 3
       ) {
         borderMatches += 1;
       }
@@ -249,66 +260,121 @@ export async function removeBackground(inputPath, outputPath, options = {}) {
     }
 
     // 3. Flood from every border pixel that matches, through everything that matches.
+    // Two passes: the plain fill first, then the same fill allowed to take the neutral grey
+    // that a soft contact shadow is made of. The second pass is thrown away when it takes far
+    // more than the first, because that means it found a light product instead of a shadow.
     const total = width * height;
-    const isBackground = new Uint8Array(total);
-    const queue = new Int32Array(total);
-    let head = 0;
-    let tail = 0;
-    const seed = (x, y) => {
-      const p = y * width + x;
-      if (isBackground[p]) return;
-      if (!near(p * channels)) return;
-      isBackground[p] = 1;
-      queue[tail] = p;
-      tail += 1;
+    const accepts = (toP, useShadow) => {
+      const i = toP * channels;
+      if (near(i)) return true;
+      if (!useShadow) return false;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      // A shadow is a neutral grey that is still light, reached from the border because it is
+      // connected to the backdrop. A sage fabric spreads about 12 across its channels and a
+      // dark underside sits below the depth limit, so neither is ever taken.
+      const brightness = (r + g + b) / 3;
+      // A shadow is darker than the backdrop but nowhere near black, and it is neutral. A
+      // white panel or a pale seat that happens to sit on white is neither: it is the same
+      // brightness as the backdrop, so the drop test alone leaves it alone.
+      if (brightness > bgBrightness - SHADOW_MIN_DROP) return false;
+      if (brightness < bgBrightness - SHADOW_DEPTH) return false;
+      return Math.max(r, g, b) - Math.min(r, g, b) <= SHADOW_NEUTRAL;
     };
-    for (let x = 0; x < width; x += 1) {
-      seed(x, 0);
-      seed(x, height - 1);
-    }
-    for (let y = 0; y < height; y += 1) {
-      seed(0, y);
-      seed(width - 1, y);
-    }
 
-    let visited = 0;
-    while (head < tail) {
-      const p = queue[head];
-      head += 1;
-      visited += 1;
-      if ((visited & 0x3ffff) === 0) {
-        peakRss = Math.max(peakRss, cutoutMemoryMb());
-        if (Date.now() > deadline) {
-          return {
-            applied: false,
-            reason: `gave up after ${timeoutMs}ms (background fill still running)`,
-            ms: Date.now() - started,
-          };
+    // The shadow pass creeps only a short way in from the backdrop: a contact shadow is a
+    // skirt a few dozen pixels wide, while a light product is a plateau whose inside is far
+    // from the border. The reach is what keeps a white or pale product intact.
+    const shadowReach = Math.max(8, Math.round(Math.min(width, height) * SHADOW_REACH));
+    const flood = (useShadow, seedMask) => {
+      const mask = seedMask ? Uint8Array.from(seedMask) : new Uint8Array(total);
+      const depth = new Uint8Array(total);
+      const queue = new Int32Array(total);
+      let head = 0;
+      let tail = 0;
+      const seed = (x, y) => {
+        const p = y * width + x;
+        if (mask[p]) return;
+        if (!near(p * channels)) return;
+        mask[p] = 1;
+        queue[tail] = p;
+        tail += 1;
+      };
+      if (!seedMask) {
+        for (let x = 0; x < width; x += 1) {
+          seed(x, 0);
+          seed(x, height - 1);
+        }
+        for (let y = 0; y < height; y += 1) {
+          seed(0, y);
+          seed(width - 1, y);
+        }
+      } else {
+        for (let p = 0; p < total; p += 1) {
+          if (mask[p]) queue[tail++] = p;
         }
       }
-      const x = p % width;
-      const y = (p - x) / width;
-      if (x > 0 && !isBackground[p - 1] && near((p - 1) * channels)) {
-        isBackground[p - 1] = 1;
-        queue[tail] = p - 1;
-        tail += 1;
+
+      let seen = 0;
+      while (head < tail) {
+        const p = queue[head];
+        head += 1;
+        seen += 1;
+        if ((seen & 0x3ffff) === 0) {
+          peakRss = Math.max(peakRss, cutoutMemoryMb());
+          if (Date.now() > deadline) {
+            return { mask: null, seen, timedOut: true };
+          }
+        }
+        const x = p % width;
+        const y = (p - x) / width;
+        const take = (n) => {
+          if (mask[n]) return;
+          const next = depth[p] + 1;
+          if (useShadow && next > shadowReach) return;
+          if (!accepts(n, useShadow)) return;
+          mask[n] = 1;
+          depth[n] = next;
+          queue[tail] = n;
+          tail += 1;
+        };
+        if (x > 0) take(p - 1);
+        if (x < width - 1) take(p + 1);
+        if (y > 0) take(p - width);
+        if (y < height - 1) take(p + width);
       }
-      if (x < width - 1 && !isBackground[p + 1] && near((p + 1) * channels)) {
-        isBackground[p + 1] = 1;
-        queue[tail] = p + 1;
-        tail += 1;
-      }
-      if (y > 0 && !isBackground[p - width] && near((p - width) * channels)) {
-        isBackground[p - width] = 1;
-        queue[tail] = p - width;
-        tail += 1;
-      }
-      if (y < height - 1 && !isBackground[p + width] && near((p + width) * channels)) {
-        isBackground[p + width] = 1;
-        queue[tail] = p + width;
-        tail += 1;
+      return { mask, seen, timedOut: false };
+    };
+
+    const strict = flood(false);
+    if (strict.timedOut) {
+      return {
+        applied: false,
+        reason: `gave up after ${timeoutMs}ms (background fill still running)`,
+        ms: Date.now() - started,
+      };
+    }
+    const withShadow = flood(true, strict.mask);
+    let chosen = strict;
+    if (withShadow.mask) {
+      // A contact shadow is small next to the product it sits under. When the shadow pass
+      // wants a large share of what the plain fill kept, it has found a pale product - a
+      // white drawer front, a light grey seat - and it is refused.
+      const productArea = total - strict.seen;
+      const extra = withShadow.seen - strict.seen;
+      const share = productArea > 0 ? extra / productArea : 1;
+      if (share <= SHADOW_KEPT_LIMIT) {
+        chosen = withShadow;
+      } else {
+        console.warn(
+          `[photo-prep] shadow pass refused: it would have taken ${Math.round(share * 100)}% of the ` +
+            'product, which is a pale object rather than a shadow'
+        );
       }
     }
+    const isBackground = chosen.mask;
+    const visited = chosen.seen;
 
     // 4. Did that leave something sensible in the middle?
     const kept = 1 - visited / total;
@@ -448,8 +514,12 @@ export async function preparePhoto(imagePath, workDir) {
     detail = crop;
   }
 
+  // Every photo is flattened onto white before it reaches a model. The backdrop - including
+  // the soft contact shadow under the product - is painted out, so no provider can rebuild
+  // it as a floor slab. Off only when explicitly switched off.
+  const flattenOn = (process.env.PHOTO_FLATTEN || 'on').toLowerCase() !== 'off';
   let cutout = null;
-  if ((process.env.MODEL_CUTOUT || 'off').toLowerCase() === 'on') {
+  if (flattenOn) {
     const flattened = `${workDir}/cutout-${Date.now()}.jpg`;
     cutout = await removeBackground(path, flattened);
     if (cutout.applied) {
