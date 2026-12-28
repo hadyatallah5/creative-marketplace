@@ -136,7 +136,9 @@ export async function ledgerState(now = new Date()) {
   const morning = nextMorning(now);
   const heldUntil = recent ? new Date(Math.max(new Date(recent.resetsAt || 0).getTime(), morning.getTime())) : null;
   const spent = Boolean(heldUntil && heldUntil.getTime() > now.getTime());
-  const budget = doc?.budget ?? recent?.budget ?? DAILY_BUDGET;
+  // A day written down before the budget was raised keeps its old number in the database;
+  // report the budget actually in force, which is the larger of the two.
+  const budget = Math.max(doc?.budget ?? 0, DAILY_BUDGET);
   const used = doc?.used ?? 0;
   return {
     day,
