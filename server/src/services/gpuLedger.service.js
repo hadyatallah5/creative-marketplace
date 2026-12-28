@@ -15,12 +15,14 @@
 import mongoose from 'mongoose';
 
 const TZ = process.env.GENERATION_TIMEZONE || 'Africa/Cairo';
-// The real ceiling is Hugging Face's, not ours: a free account gets about five minutes of
-// ZeroGPU a day, per account rather than per Space. A measured TRELLIS run on 28 Dec took
-// 25.4s of wall clock including queue, so 300s supports about seven runs with a margin for
-// queueing and failed attempts: 300 / (25.4 x 1.5) = 7.8, rounded down. Two a day was a
-// guess made before that was measured, and it was leaving most of the free allowance unused.
-export const DAILY_BUDGET = Number(process.env.GENERATION_DAILY_BUDGET || 7);
+// The real ceiling is Hugging Face's, not ours: a free account gets 300s of ZeroGPU a day,
+// per account rather than per Space. Wall clock is not the cost. The Space asks for 135s of
+// that allowance up front for every run, whatever the settings: on 28 Dec it refused a run
+// with "135s requested vs. 119s left" when 119s remained. So 300s pays for two runs, and a
+// third would only ever be paid for by leftover change. Seven a day came from a 25.4s wall
+// clock reading and was wrong: three runs on 28 Dec (one of them the seller's own) emptied
+// the account by 8:26 PM.
+export const DAILY_BUDGET = Number(process.env.GENERATION_DAILY_BUDGET || 2);
 
 const entrySchema = new mongoose.Schema(
   {
