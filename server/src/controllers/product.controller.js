@@ -166,6 +166,11 @@ export async function createProduct(req, res, next) {
       }
     }
 
+    // A listing can be added without spending a generation: the seller (or the person adding
+    // products for them) sends generate=false. Without this every new listing claimed one of
+    // the two daily runs the free allowance pays for, whether or not anyone wanted a model.
+    const wantsGeneration = !model && String(req.body.generate ?? '').toLowerCase() !== 'false';
+
     const product = await Product.create({
       name,
       description,
@@ -174,11 +179,11 @@ export async function createProduct(req, res, next) {
       views,
       modelUrl: await storeUpload(model),
       modelUrlIos: await storeUpload(modelIos),
-      modelStatus: model ? 'ready' : 'pending',
+      modelStatus: model ? 'ready' : wantsGeneration ? 'pending' : 'no_model',
       seller: req.user._id,
     });
 
-    if (!model) {
+    if (wantsGeneration) {
       enqueueModelGeneration(product._id).catch((err) =>
         console.error('[model-generation] could not start a job:', err.message)
       );
