@@ -293,20 +293,24 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
           مش قادرين نفتح الكاميرا. المعاينة ثلاثية الأبعاد تحت شغالة عادي.
         </p>
       )}
+      {/* No poster and no shadow plane. The poster is the product photo, and a photo has a
+          background of its own: on his phone it showed as a pale panel holding the product
+          instead of the product standing over the camera. The shadow plane is a quad too, and
+          at the angles this viewer allows (it can be tipped right over) it can fill the frame
+          as a solid pale sheet. Neither belongs over a live camera feed, so both are gone and
+          what is left is the model itself, drawn on a transparent canvas. */}
       <model-viewer
         ref={viewerRef}
         src={src}
-        poster={poster}
         alt={name}
         environment-image="neutral"
         exposure="1.05"
-        shadow-intensity="0.5"
-        shadow-softness="0.9"
+        shadow-intensity="0"
         camera-orbit="35deg 78deg 105%"
         min-camera-orbit="auto auto 25%"
         max-camera-orbit="auto auto 400%"
         interaction-prompt="none"
-        style={{ background: 'transparent', width: '100%', height: '100%', touchAction: 'none' }}
+        style={{ background: 'transparent', backgroundColor: 'transparent', width: '100%', height: '100%', touchAction: 'none' }}
       />
       <div className="cam-controls">
         <button

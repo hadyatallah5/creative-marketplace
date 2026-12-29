@@ -1508,7 +1508,16 @@ input[type='file']::file-selector-button {
 .cam-view model-viewer {
   position: absolute;
   inset: 0;
+  /* Nothing between the camera and the model: no poster, no background, no gradient. The
+     canvas itself is forced transparent too, because a driver that hands model-viewer a
+     context without alpha paints the element's default background instead. */
   --poster-color: transparent;
+  background: transparent !important;
+  background-color: transparent !important;
+}
+.cam-view model-viewer canvas {
+  background: transparent !important;
+  background-color: transparent !important;
 }
 .cam-bar {
   position: absolute;
