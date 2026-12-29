@@ -2140,3 +2140,46 @@ button.back-link:hover {
     background: var(--white);
   }
 }
+
+/* Capture button: the shutter sits centred at the bottom, above the hint bar, so it lands
+   under the thumb on a phone. White ring with a filled centre, like a camera shutter. */
+.cam-capture {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  width: 68px;
+  height: 68px;
+  border-radius: 999px;
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  background: rgba(17, 24, 39, 0.35);
+  display: grid;
+  place-items: center;
+  z-index: 4;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.cam-capture:active { background: rgba(17, 24, 39, 0.6); }
+.cam-capture:disabled { opacity: 0.45; cursor: default; }
+.cam-capture-dot {
+  width: 50px;
+  height: 50px;
+  border-radius: 999px;
+  background: #fff;
+  display: block;
+}
+.cam-capture-note {
+  position: absolute;
+  left: 50%;
+  bottom: 160px;
+  transform: translateX(-50%);
+  margin: 0;
+  z-index: 4;
+  background: rgba(17, 24, 39, 0.72);
+  color: #fff;
+  font-size: 0.8rem;
+  padding: 6px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+}

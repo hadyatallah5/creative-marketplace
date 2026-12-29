@@ -180,6 +180,103 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
     };
   }, [apply]);
 
+  // Capture: the picture he keeps is what he sees, so it is the camera frame and the
+  // model's own render drawn into one canvas, at the screen's resolution. Drawing the video
+  // into a canvas does not taint it (a getUserMedia stream is same-origin media), and the
+  // model comes from our own /uploads, so both layers stay readable. If either layer cannot
+  // be read the button says so instead of saving a blank picture.
+  const [captureState, setCaptureState] = useState('idle');
+  const [captureNote, setCaptureNote] = useState('');
+  const capturing = captureState === 'working';
+
+  const capture = async () => {
+    const viewer = viewerRef.current;
+    const video = videoRef.current;
+    if (!viewer || !video || status !== 'live') {
+      setCaptureState('error');
+      setCaptureNote('الكاميرا مش شغالة، مفيش صورة تتاخد');
+      return;
+    }
+    setCaptureState('working');
+    setCaptureNote('');
+    try {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.round(window.innerWidth * dpr);
+      const height = Math.round(window.innerHeight * dpr);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, width, height);
+
+      // 1. The camera frame, cropped exactly the way object-fit: cover crops it on screen.
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) throw new Error('camera frame is not ready');
+      const scale = Math.max(width / vw, height / vh);
+      const drawW = vw * scale;
+      const drawH = vh * scale;
+      ctx.drawImage(video, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
+
+      // 2. The model, at the box it occupies on screen. getBoundingClientRect carries the
+      // drag offset, so a model he has moved sits where he put it in the picture too.
+      const layer = viewer.toDataURL('image/png');
+      const img = await new Promise((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('model layer could not be read'));
+        i.src = layer;
+      });
+      const rect = viewer.getBoundingClientRect();
+      ctx.drawImage(img, rect.left * dpr, rect.top * dpr, rect.width * dpr, rect.height * dpr);
+
+      // 3. A blank or single-colour frame means something failed quietly; refuse to hand it
+      // over rather than save a black rectangle he will only notice later.
+      const probe = document.createElement('canvas');
+      probe.width = 32;
+      probe.height = 32;
+      probe.getContext('2d').drawImage(canvas, 0, 0, 32, 32);
+      const pixels = probe.getContext('2d').getImageData(0, 0, 32, 32).data;
+      let min = 255;
+      let max = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const v = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      if (max - min < 6) throw new Error('the captured frame is blank');
+
+      const blob = await new Promise((resolve, reject) => {
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('could not encode the picture'))), 'image/png');
+      });
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+      const safe = (name || 'product').toString().trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+      const filename = `creative-${safe}-${stamp}.png`;
+      const file = new File([blob], filename, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: name || 'Creative' });
+        setCaptureState('shared');
+        setCaptureNote('اتفتحت قائمة المشاركة');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setCaptureState('saved');
+      setCaptureNote('اتحفظت الصورة');
+    } catch (err) {
+      console.error('[camera-view] capture failed:', err);
+      setCaptureState('error');
+      setCaptureNote(err?.message === 'the captured frame is blank' ? 'الصورة طلعت فاضية، جرّب تاني' : 'مش قادرين ناخد الصورة');
+    }
+  };
+
   const nudge = (dyaw = 0, zoomFactor = 1) => {
     yaw.current += dyaw;
     pitch.current = clampPolar(pitch.current);
@@ -243,6 +340,21 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
           ↻
         </button>
       </div>
+      <button
+        type="button"
+        className="cam-capture"
+        onClick={capture}
+        disabled={capturing || status !== 'live'}
+        aria-label="capture a photo of the view"
+        title="صوّر"
+      >
+        <span className="cam-capture-dot" aria-hidden="true" />
+      </button>
+      {captureNote && (
+        <p className="cam-capture-note" dir="rtl" lang="ar">
+          {captureNote}
+        </p>
+      )}
       <div className="cam-bar">
         <span className="cam-hint" dir="rtl" lang="ar">
           اسحب بإصبع للف المنتج، وبإصبعين للتحجيم والتحريك
