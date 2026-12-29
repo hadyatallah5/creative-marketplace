@@ -121,10 +121,11 @@ export function clockIn(instant) {
 export function refusalMessage(state) {
   const used = state.used ?? 0;
   const budget = state.budget ?? DAILY_BUDGET;
-  const when = state.resetsAt ? clockIn(new Date(state.resetsAt)) : 'tomorrow';
+  // No clock time: the allowance rolls over twenty-four hours after its first use, so
+  // "after 00:00" promised a run that was then refused.
   return (
     `Today's ${budget} real 3D generation${budget === 1 ? '' : 's'} are used (${used} started). ` +
-    `This product gets the fast version instead, and real generations come back after ${when}.`
+    'This product gets the fast version instead, and real generations free up once the daily GPU allowance rolls over.'
   );
 }
 

@@ -480,7 +480,10 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  tries,
  gpuSecondsRequested: tries * GPU_SECONDS_PER_TRY,
  });
- if (!/quota/i.test(String(err.message || ''))) {
+ // A ZeroGPU refusal does not always use the word "quota": it also says the free GPU
+ // usage is exceeded, or states a wait. All of those mean the same thing, and all of
+ // them must reach the seller as that, not as a generic failure.
+ if (!/quota|zero.?gpu|gpu (?:usage|allowance|time)|free gpu|exceeded|try again in\s+\d+:\d{2}:\d{2}/i.test(String(err.message || ''))) {
  // Not the allowance: every Space let us down. The product still gets a model, and the
  // seller gets one plain line saying which one it is.
  if (!FAST_FALLBACK_STORED) {
@@ -504,7 +507,7 @@ export async function generateModelFromImage({ imageUrl, productId, views = null
  `[model-generation] product ${productId}: GPU quota gone (${err.message}); storing no model, ` +
  `real generations back after ${spent.resetsAt.toISOString()}`
  );
- throw new FallbackSkippedError(NO_MODEL_SPENT_MESSAGE(spent.resetsAt), { retryAt: spent.resetsAt });
+ throw new FallbackSkippedError(GPU_ALLOWANCE_MESSAGE, { retryAt: spent.resetsAt });
  }
  console.warn(
  `[model-generation] product ${productId}: GPU quota gone (${err.message}); ` +
@@ -665,33 +668,26 @@ const FIRST_ATTEMPTS = Math.max(1, Number(process.env.VISION_FIRST_ATTEMPTS || 1
 export const REAL_MODEL_MISSED_MESSAGE =
  'The real 3D model did not come through this time, so this is the fast version.';
 
-export const REAL_GENERATION_SPENT_MESSAGE = (resetsAt) => {
- const when = new Intl.DateTimeFormat('en-GB', {
- timeZone: process.env.GENERATION_TIMEZONE || 'Africa/Cairo',
- hour: '2-digit',
- minute: '2-digit',
- hour12: false,
- }).format(new Date(resetsAt));
- return `Today's real 3D generation is used, so this is the fast version. Real ones come back after ${when}.`;
-};
+// The free GPU allowance does not come back at a clock time: it rolls over twenty-four
+// hours after its first use, so naming midnight promised a generation that was then
+// refused. These say what is true and leave the clock time out.
+export const REAL_GENERATION_SPENT_MESSAGE = () =>
+  "Today's real 3D generation is used, so this is the fast version. Real ones free up once the daily GPU allowance rolls over.";
+
+// What the seller reads when the Space refused because its allowance is not back. It says
+// that plainly instead of reporting a failure that sounds like the product's fault.
+export const GPU_ALLOWANCE_MESSAGE =
+  "The free GPU allowance is not back yet, so no real 3D generation ran. The photo is what buyers see until it rolls over.";
 
 // What a buyer and the seller read while a product has no model at all: the photo is the
 // product until a real model exists. The fast block is never shown in its place.
 export const NO_MODEL_MESSAGE = 'The 3D model is not ready yet. This product shows its photo until the model is built.';
 
-export const NO_MODEL_SPENT_MESSAGE = (resetsAt) => {
- if (!resetsAt) return NO_MODEL_MESSAGE;
- const when = new Intl.DateTimeFormat('en-GB', {
- timeZone: process.env.GENERATION_TIMEZONE || 'Africa/Cairo',
- hour: '2-digit',
- minute: '2-digit',
- hour12: false,
- }).format(new Date(resetsAt));
- return `The 3D model is not ready yet. Today's free generation is used, so it cannot be built before ${when}. The photo is what buyers see until then.`;
-};
+export const NO_MODEL_SPENT_MESSAGE = () =>
+  "The 3D model is not ready yet. Today's free real generation is used, so it is built once the daily GPU allowance rolls over. The photo is what buyers see until then.";
 
 export const DEFERRED_MESSAGE =
-  'The free model pool is used up for today, so this build was not started. Try again tomorrow.';
+  'The free model pool is used up for today, so this build was not started. It can be built once the daily allowance rolls over.';
 
 // What the seller reads when the pool refused. It names the thing that finishes the job
 // instead of promising a wait: paste a description, or ask for another try.
