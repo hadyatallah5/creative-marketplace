@@ -2192,3 +2192,94 @@ button.back-link:hover {
   border-radius: 999px;
   white-space: nowrap;
 }
+
+/* ---------- Navbar: one family of controls ----------
+   Cart, My orders, Dashboard, Orders and Log out are the same control: one 38px pill, one
+   1px border, one 18px line icon at 1.8 stroke, one gap, one hover and one focus ring.
+   On phones the labels drop and every pill becomes the same 40x40 target. */
+.nav .nav-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 38px;
+  padding: 0 0.8rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--sky-800);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 650;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.nav .nav-item:hover {
+  background: var(--sky-50);
+  border-color: var(--sky-300);
+  color: var(--sky-700);
+}
+
+.nav .nav-item:focus-visible {
+  outline: 2px solid var(--sky-500);
+  outline-offset: 2px;
+  background: var(--sky-50);
+}
+
+.nav .nav-item:active {
+  background: var(--sky-100);
+  border-color: var(--sky-400);
+}
+
+.nav .nav-item svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1.8;
+}
+
+.nav .nav-item .cart-count {
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  font-size: 0.7rem;
+}
+
+@media (max-width: 1023px) {
+  .nav .nav-item {
+    position: relative;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .nav .nav-item .nav-label {
+    display: none;
+  }
+
+  .nav .nav-item svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .nav .nav-item .cart-count {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 0.62rem;
+    box-shadow: 0 0 0 2px var(--white);
+  }
+}

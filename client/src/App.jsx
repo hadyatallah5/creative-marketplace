@@ -36,21 +36,42 @@ export default function App() {
           </Link>
 
           <nav className="nav">
-            <Link to="/cart" className="cart-link" aria-label={`Cart, ${count} ${count === 1 ? 'item' : 'items'}`}>
+            <Link to="/cart" className="nav-item cart-link" aria-label={`Cart, ${count} ${count === 1 ? 'item' : 'items'}`}>
               <CartIcon size={18} />
-              <span className="cart-link-label">Cart</span>
+              <span className="nav-label cart-link-label">Cart</span>
               {count > 0 && <span className="cart-count">{count}</span>}
             </Link>
-            <Link to="/my-orders" className="btn btn-ghost btn-sm orders-link" aria-label="My orders" title="My orders">
-              <svg className="orders-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <Link to="/my-orders" className="nav-item orders-link" aria-label="My orders" title="My orders">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6 3h12l1.2 4H4.8L6 3Z" />
                 <path d="M5 7v13h14V7" />
                 <path d="M9 11h6" />
               </svg>
-              <span className="orders-link-label">My orders</span>
+              <span className="nav-label orders-link-label">My orders</span>
             </Link>
             {user ? (
               <>
+                {user.role === 'seller' && (
+                  <>
+                    <Link to="/seller" className="nav-item seller-dashboard-link" aria-label="Dashboard" title="Dashboard">
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="4" y="4" width="7" height="7" rx="1.6" />
+                        <rect x="13" y="4" width="7" height="7" rx="1.6" />
+                        <rect x="4" y="13" width="7" height="7" rx="1.6" />
+                        <rect x="13" y="13" width="7" height="7" rx="1.6" />
+                      </svg>
+                      <span className="nav-label seller-dashboard-label">Dashboard</span>
+                    </Link>
+                    <Link to="/orders" className="nav-item seller-orders-link" aria-label="Orders" title="Orders">
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M4.6 7.6 12 4l7.4 3.6v8.8L12 20l-7.4-3.6V7.6Z" />
+                        <path d="M4.6 7.6 12 11.2l7.4-3.6" />
+                        <path d="M12 11.2V20" />
+                      </svg>
+                      <span className="nav-label seller-orders-label">Orders</span>
+                    </Link>
+                  </>
+                )}
                 <span className="user-chip" title={`${user.name} (${user.role})`}>
                   <span className="avatar" aria-hidden="true">
                     {initialOf(user.name)}
@@ -60,29 +81,19 @@ export default function App() {
                     <span className="user-role">{user.role}</span>
                   </span>
                 </span>
-                {user.role === 'seller' && (
-                  <>
-                    <Link to="/seller" className="btn btn-primary btn-sm">
-                      Dashboard
-                    </Link>
-                    <Link to="/orders" className="btn btn-secondary btn-sm">
-                      Orders
-                    </Link>
-                  </>
-                )}
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm logout-btn"
+                  className="nav-item logout-btn"
                   onClick={handleLogout}
                   aria-label="Log out"
                   title="Log out"
                 >
-                  <svg className="logout-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" />
                     <path d="M10 8l-4 4 4 4" />
                     <path d="M6 12h9" />
                   </svg>
-                  <span className="logout-label">Log out</span>
+                  <span className="nav-label logout-label">Log out</span>
                 </button>
               </>
             ) : (
