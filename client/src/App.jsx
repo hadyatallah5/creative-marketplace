@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext.jsx';
 import { useCart } from './context/CartContext.jsx';
@@ -13,11 +14,47 @@ import Checkout from './pages/Checkout.jsx';
 import Orders from './pages/Orders.jsx';
 import MyOrders from './pages/MyOrders.jsx';
 import { initialOf } from './format.js';
+import { api } from './api.js';
 
 export default function App() {
   const { user, logout } = useAuth();
   const { count } = useCart();
   const navigate = useNavigate();
+
+  // A seller should not have to sit on the orders page to learn an order arrived. This asks
+  // for one number once a minute, and only while the tab is visible; coming back to the tab
+  // asks straight away. It is a count, not the order list, so it costs one indexed query.
+  const [newOrders, setNewOrders] = useState(0);
+  useEffect(() => {
+    if (!user || user.role !== 'seller') {
+      setNewOrders(0);
+      return undefined;
+    }
+    let alive = true;
+    let timer = null;
+    async function ask() {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const data = await api('/orders/new-count');
+        if (alive) setNewOrders(Number(data.count) || 0);
+      } catch {
+        // A badge is not worth an error banner. The orders page itself reports failures.
+      }
+    }
+    ask();
+    timer = window.setInterval(ask, 60000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') ask();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [user]);
 
   function handleLogout() {
     logout();
@@ -62,13 +99,19 @@ export default function App() {
                       </svg>
                       <span className="nav-label seller-dashboard-label">Dashboard</span>
                     </Link>
-                    <Link to="/orders" className="nav-item seller-orders-link" aria-label="Orders" title="Orders">
+                    <Link
+                      to="/orders"
+                      className="nav-item seller-orders-link"
+                      aria-label={newOrders > 0 ? `Orders, ${newOrders} new` : 'Orders'}
+                      title={newOrders > 0 ? `Orders, ${newOrders} new` : 'Orders'}
+                    >
                       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M4.6 7.6 12 4l7.4 3.6v8.8L12 20l-7.4-3.6V7.6Z" />
                         <path d="M4.6 7.6 12 11.2l7.4-3.6" />
                         <path d="M12 11.2V20" />
                       </svg>
                       <span className="nav-label seller-orders-label">Orders</span>
+                      {newOrders > 0 && <span className="nav-count">{newOrders}</span>}
                     </Link>
                   </>
                 )}

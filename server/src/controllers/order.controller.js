@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
+import User from '../models/User.js';
 
 const MAX_LINES = 20;
 const MAX_QTY = 99;
@@ -26,10 +27,37 @@ function cleanText(value, max) {
   return text ? text.slice(0, max) : null;
 }
 
+// One shop's status for its own lines. An order written before per-shop status existed has
+// no entries, and every shop reads the order's old global status for its lines.
+export function statusForSeller(order, sellerId) {
+  const entry = (order.sellerStatus || []).find((row) => String(row.seller) === String(sellerId));
+  return entry ? entry.status : order.status;
+}
+
+// The order-level status is a summary of the shops, never a thing a single shop can set on
+// another shop's behalf: delivered only when every shop has delivered, canceled only when
+// every shop has canceled, otherwise it is still in progress.
+function summarizeStatus(order) {
+  const rows = order.sellerStatus || [];
+  if (!rows.length) return order.status;
+  if (rows.every((row) => row.status === 'delivered')) return 'delivered';
+  if (rows.every((row) => row.status === 'canceled')) return 'canceled';
+  return 'new';
+}
+
+// The shops in these orders, by id, so a buyer can see who is sending what.
+async function storeNames(orders) {
+  const ids = new Set();
+  for (const order of orders) for (const item of order.items || []) ids.add(String(item.seller));
+  if (!ids.size) return new Map();
+  const users = await User.find({ _id: { $in: [...ids] } }).select('name').lean();
+  return new Map(users.map((user) => [String(user._id), user.name]));
+}
+
 // What a buyer, or the seller of one of the lines, is allowed to see. When a seller asks,
-// only his own lines are returned, with the total of those lines: a shop does not get to
-// read the other shops' part of the same order.
-function publicOrder(order, sellerId) {
+// only his own lines are returned, with the total of those lines and his own status: a shop
+// does not get to read the other shops' part of the same order, or act on it.
+function publicOrder(order, sellerId, names) {
   const items = (order.items || [])
     .filter((item) => !sellerId || String(item.seller) === String(sellerId))
     .map((item) => ({
@@ -39,7 +67,26 @@ function publicOrder(order, sellerId) {
       qty: item.qty,
       imageUrl: item.imageUrl,
       lineTotal: item.price * item.qty,
+      // Who is sending this line, and where that shop has got to with it.
+      storeName: (names && names.get(String(item.seller))) || null,
+      status: statusForSeller(order, item.seller),
     }));
+
+  // The buyer's view of a multi-shop order: one row per shop, so a parcel that arrives from
+  // one shop and not another reads correctly instead of collapsing to one status.
+  const shops = [];
+  if (!sellerId) {
+    const byShop = new Map();
+    for (const item of items) {
+      const key = String(item.storeName || 'shop');
+      const row = byShop.get(key) || { name: item.storeName, status: item.status, total: 0 };
+      row.total += item.lineTotal;
+      // A shop's own lines all carry that shop's status; the last one wins and they agree.
+      row.status = item.status;
+      byShop.set(key, row);
+    }
+    shops.push(...byShop.values());
+  }
 
   return {
     id: order._id,
@@ -48,9 +95,10 @@ function publicOrder(order, sellerId) {
     address: order.address,
     note: order.note,
     items,
+    shops,
     total: items.reduce((sum, item) => sum + item.lineTotal, 0),
     paymentMethod: order.paymentMethod,
-    status: order.status,
+    status: sellerId ? statusForSeller(order, sellerId) : summarizeStatus(order),
     createdAt: order.createdAt,
   };
 }
@@ -108,8 +156,12 @@ export async function createOrder(req, res, next) {
       });
     }
 
+    // One status row per shop from the start, so the first shop to act is not writing on
+    // another shop's behalf.
+    const shops = [...new Set(lines.map((line) => String(line.seller)))];
     const order = await Order.create({
       buyer: req.user._id,
+      sellerStatus: shops.map((seller) => ({ seller, status: 'new', updatedAt: new Date() })),
       buyerName: name,
       phone: tel,
       address: cleanText(address, 300),
@@ -129,7 +181,8 @@ export async function createOrder(req, res, next) {
 export async function listBuyerOrders(req, res, next) {
   try {
     const orders = await Order.find({ buyer: req.user._id }).sort({ createdAt: -1 }).limit(100);
-    return res.json({ orders: orders.map((order) => publicOrder(order)) });
+    const names = await storeNames(orders);
+    return res.json({ orders: orders.map((order) => publicOrder(order, null, names)) });
   } catch (err) {
     return next(err);
   }
@@ -140,7 +193,7 @@ export async function listBuyerOrders(req, res, next) {
 export async function listMyOrders(req, res, next) {
   try {
     const orders = await Order.find({ 'items.seller': req.user._id }).sort({ createdAt: -1 }).limit(100);
-    return res.json({ orders: orders.map((order) => publicOrder(order, req.user._id)) });
+    return res.json({ orders: orders.map((order) => publicOrder(order, req.user._id, null)) });
   } catch (err) {
     return next(err);
   }
@@ -161,9 +214,63 @@ export async function setOrderStatus(req, res, next) {
     const order = await Order.findOne({ _id: req.params.id, 'items.seller': req.user._id });
     if (!order) throw bad('No order with that id in your shop.', 404);
 
-    order.status = status;
+    // An order placed before per-shop status existed carries one global status. The first
+    // shop to act writes that status down for the other shops as it stands, so their history
+    // is kept exactly as it was and only this shop's own lines change.
+    const shops = [...new Set((order.items || []).map((item) => String(item.seller)))];
+    if (!(order.sellerStatus || []).length) {
+      order.sellerStatus = shops.map((seller) => ({
+        seller,
+        status: order.status,
+        updatedAt: order.updatedAt || order.createdAt || new Date(),
+      }));
+    }
+    const mine = order.sellerStatus.find((row) => String(row.seller) === String(req.user._id));
+    if (mine) {
+      mine.status = status;
+      mine.updatedAt = new Date();
+    } else {
+      order.sellerStatus.push({ seller: req.user._id, status, updatedAt: new Date() });
+    }
+
+    order.status = summarizeStatus(order);
+    order.markModified('sellerStatus');
     await order.save();
-    return res.json({ order: publicOrder(order, req.user._id) });
+    return res.json({ order: publicOrder(order, req.user._id, null) });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// GET /api/orders/new-count - how many of this seller's orders are still new. One count, no
+// list, no join: the navbar asks for it once a minute and nothing else moves.
+export async function newOrderCount(req, res, next) {
+  try {
+    const me = req.user._id;
+    const rows = await Order.aggregate([
+      { $match: { 'items.seller': me } },
+      {
+        $project: {
+          status: {
+            $let: {
+              vars: {
+                mine: {
+                  $filter: {
+                    input: { $ifNull: ['$sellerStatus', []] },
+                    as: 'row',
+                    cond: { $eq: ['$$row.seller', me] },
+                  },
+                },
+              },
+              in: { $ifNull: [{ $arrayElemAt: ['$$mine.status', 0] }, '$status'] },
+            },
+          },
+        },
+      },
+      { $match: { status: 'new' } },
+      { $count: 'count' },
+    ]);
+    return res.json({ count: rows[0]?.count || 0 });
   } catch (err) {
     return next(err);
   }

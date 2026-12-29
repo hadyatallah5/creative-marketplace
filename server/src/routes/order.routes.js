@@ -1,5 +1,11 @@
 import { Router } from 'express';
-import { createOrder, listBuyerOrders, listMyOrders, setOrderStatus } from '../controllers/order.controller.js';
+import {
+  createOrder,
+  listBuyerOrders,
+  listMyOrders,
+  newOrderCount,
+  setOrderStatus,
+} from '../controllers/order.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 
 const router = Router();
@@ -13,6 +19,10 @@ router.get('/buyer', requireAuth, listBuyerOrders);
 
 // The seller's order book.
 router.get('/mine', requireAuth, requireRole('seller'), listMyOrders);
+
+// Just the count of his orders that are still new, for the navbar badge. Declared before
+// the :id routes so 'new-count' is never read as an id.
+router.get('/new-count', requireAuth, requireRole('seller'), newOrderCount);
 router.patch('/:id/status', requireAuth, requireRole('seller'), setOrderStatus);
 
 export default router;

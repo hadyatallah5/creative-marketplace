@@ -2245,7 +2245,8 @@ button.back-link:hover {
   stroke-width: 1.8;
 }
 
-.nav .nav-item .cart-count {
+.nav .nav-item .cart-count,
+.nav .nav-item .nav-count {
   min-width: 1.15rem;
   height: 1.15rem;
   padding: 0 0.3rem;
@@ -2272,7 +2273,8 @@ button.back-link:hover {
     height: 19px;
   }
 
-  .nav .nav-item .cart-count {
+  .nav .nav-item .cart-count,
+.nav .nav-item .nav-count {
     position: absolute;
     top: -3px;
     right: -3px;
@@ -2366,4 +2368,34 @@ button.back-link:hover {
     white-space: normal;
     overflow-wrap: anywhere;
   }
+}
+
+/* The shops inside one buyer order, when more than one shop is sending something. */
+.order-shops {
+  list-style: none;
+  margin: 0.2rem 0 0.6rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.order-shops li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+
+.order-shop-name {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+/* The shop a line came from, under the line itself. */
+.order-store {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted);
 }

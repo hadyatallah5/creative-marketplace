@@ -21,6 +21,14 @@ const STATUS = {
   },
 };
 
+// A shop's status, said the way a buyer reads it. A multi-shop order can be at different
+// stages in different shops, so this is asked per shop rather than once for the order.
+const SHOP_STATUS = {
+  new: 'On its way',
+  delivered: 'Delivered',
+  canceled: 'Canceled',
+};
+
 function when(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
@@ -100,6 +108,20 @@ export default function MyOrders() {
 
               <p className="order-status-note">{status.note}</p>
 
+              {order.shops && order.shops.length > 1 && (
+                <ul className="order-shops">
+                  {order.shops.map((shop) => (
+                    <li key={shop.name || shop.status}>
+                      <span className="order-shop-name">{shop.name || 'Shop'}</span>
+                      <span className={`status-pill status-${shop.status}`}>
+                        {SHOP_STATUS[shop.status] || shop.status}
+                      </span>
+                      <span className="muted">{formatPrice(shop.total)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
               <ul className="order-items">
                 {order.items.map((item) => (
                   <li key={String(item.product)}>
@@ -109,6 +131,12 @@ export default function MyOrders() {
                       )}
                       <span>
                         {item.qty} × {item.name}
+                        {item.storeName && <span className="order-store">from {item.storeName}</span>}
+                        {order.shops && order.shops.length > 1 && (
+                          <span className="order-store">
+                            {SHOP_STATUS[item.status] || item.status}
+                          </span>
+                        )}
                       </span>
                     </span>
                     <span>{formatPrice(item.lineTotal)}</span>

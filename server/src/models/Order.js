@@ -35,6 +35,24 @@ const orderSchema = new mongoose.Schema(
       },
     },
 
+    // Each shop's own status for its own lines. A multi-shop order used to carry one status
+    // for the whole order, so any shop in it could mark another shop's sale delivered. An
+    // order written before this existed has no entries at all, and every shop reads the old
+    // global status for its lines - no old order is rewritten to fit the new shape.
+    sellerStatus: {
+      type: [
+        new mongoose.Schema(
+          {
+            seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+            status: { type: String, enum: ORDER_STATUSES, default: 'new' },
+            updatedAt: { type: Date, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+
     // The sum of the lines, worked out on the server from the shelf prices.
     total: { type: Number, required: true, min: 0 },
 

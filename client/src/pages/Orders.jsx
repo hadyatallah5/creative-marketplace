@@ -20,11 +20,40 @@ export default function Orders() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
 
+  // The page keeps itself current: an order can arrive while it is open, and a seller who
+  // is watching it should see it appear. One request a minute, and none while the tab is in
+  // the background; coming back to the tab refreshes immediately.
   useEffect(() => {
-    api('/orders/mine')
-      .then((data) => setOrders(data.orders || []))
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+    let alive = true;
+    function load() {
+      return api('/orders/mine')
+        .then((data) => {
+          if (!alive) return;
+          setOrders(data.orders || []);
+          setError('');
+        })
+        .catch((err) => {
+          if (alive) setError(err.message);
+        })
+        .finally(() => {
+          if (alive) setLoading(false);
+        });
+    }
+    load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 60000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
   }, []);
 
   async function setStatus(id, status) {
