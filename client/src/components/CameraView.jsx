@@ -253,13 +253,9 @@ export default function CameraView({ src, poster, name, onClose, onUnavailable }
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
       const safe = (name || 'product').toString().trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
       const filename = `creative-${safe}-${stamp}.png`;
-      const file = new File([blob], filename, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: name || 'Creative' });
-        setCaptureState('shared');
-        setCaptureNote('اتفتحت قائمة المشاركة');
-        return;
-      }
+      // Saved straight to the phone, never offered to a share sheet: a chooser in the middle
+      // of a demo is one more thing to dismiss. The anchor with download is what every Android
+      // browser turns into "saved to Downloads" without asking anything.
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
