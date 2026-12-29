@@ -1,9 +1,13 @@
 const TOKEN_KEY = 'creative.token';
 
-// Empty by default: requests go to the Vite dev-server proxy (/api, /uploads,
-// /static). Set VITE_API_BASE_URL (see .env.example) to hit the API directly,
-// e.g. from a phone on the same network.
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+// Same-origin in production, on purpose. The site proxies /api and /uploads to the API
+// through Vercel rewrites (see vercel.json), so a browser never talks to the API host
+// directly: a phone whose network blocks or challenges that host still works, and the calls
+// are same-origin so CORS does not apply to them at all. VITE_API_BASE_URL is kept for local
+// development only (the Vite dev proxy or a LAN address), and is ignored in a production
+// build so a stale value in the host's settings cannot point the live site at the API again.
+const configured = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+export const API_BASE = import.meta.env.PROD ? '' : configured;
 
 export function assetUrl(path) {
   if (!path) return null;
