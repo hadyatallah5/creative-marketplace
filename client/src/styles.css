@@ -2283,3 +2283,87 @@ button.back-link:hover {
     box-shadow: 0 0 0 2px var(--white);
   }
 }
+
+/* ---------- The seller row's actions must never set the page's minimum width ----------
+   On his phone the dashboard scrolled sideways: the "Attach .glb" label, the native file
+   input inside it and the parts-JSON block each refused to shrink, so the row's action
+   column measured 360px and the document came out 516px wide on a 320px screen. Below
+   641px the actions are a wrapping flex row again, every child can shrink, the picker is
+   capped to its container, and the two long pieces take their own line. */
+@media (max-width: 640px) {
+  .seller-row,
+  .seller-head,
+  .seller-main {
+    min-width: 0;
+  }
+
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin-left: 0;
+  }
+
+  .row-actions > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .row-actions .btn {
+    width: auto;
+    max-width: 100%;
+    flex: 0 1 auto;
+  }
+
+  .row-actions .seller-quota,
+  .row-actions .parts-manual {
+    flex: 1 1 100%;
+  }
+
+  .upload-inline {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 0.35rem 0.5rem;
+    background: var(--sky-50);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-sm);
+  }
+
+  .upload-inline input[type='file'] {
+    flex: 1 1 100%;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .parts-manual {
+    min-width: 0;
+  }
+
+  .parts-manual summary {
+    max-width: 100%;
+  }
+
+  .parts-manual textarea {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .seller-quota {
+    flex-basis: 100%;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
