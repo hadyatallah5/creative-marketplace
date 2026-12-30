@@ -102,5 +102,16 @@ const run = (id) => {
   check('Regenerate 3D can rebuild a ready model', asked.started === true, JSON.stringify(asked));
 }
 
+// 6. A product with no model at all can be built by Retry.
+//    The sixteen listings were created with generate=false, which stores 'no_model'.
+//    Before this, Retry answered "A model is already being built for this product" for
+//    every one of them, because 'no_model' was not a claimable status.
+{
+  const store = fakeProducts([{ _id: 'p6', modelStatus: 'no_model', modelClaimAt: null, modelAttempts: 0 }]);
+  const asked = await enqueueModelGeneration('p6', { ProductModel: store, run, allowReady: true });
+  check('Retry can build a product that has no model', asked.started === true, JSON.stringify(asked));
+  check('and it is claimed for the job', store.docs[0].modelStatus === 'processing', JSON.stringify(store.docs[0]));
+}
+
 console.log(failures === 0 ? 'claim self-test: all checks passed' : `claim self-test: ${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

@@ -696,9 +696,13 @@ export const NEEDS_PARTS_MESSAGE =
 
 /** Statuses a fresh job may take over. A ready model is only rebuilt when asked for. */
 function claimableStatuses(allowReady) {
+  // 'no_model' means the product has no model at all: a listing created with
+  // generate=false, or a build that ended with nothing. Retry is the only way such a
+  // product ever gets a model, so it has to be claimable, or the seller is told "a model
+  // is already being built" about a product nothing is building.
   return allowReady
-    ? ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo', 'ready']
-    : ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo'];
+    ? ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo', 'no_model', 'ready']
+    : ['pending', 'failed', 'deferred', 'waiting', 'needs_parts', 'needs_photo', 'no_model'];
 }
 
 /**
