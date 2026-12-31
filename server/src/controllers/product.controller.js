@@ -246,6 +246,41 @@ export async function attachProductModel(req, res, next) {
   }
 }
 
+// DELETE /api/products/:id/model - take a model off a listing.
+//
+// A model that came out structurally wrong - a missing part, a half-built silhouette - is
+// worse than no model: the listing is live and a buyer sees the wrong thing. Removing it
+// puts the listing back on its photo, which is honest, and leaves it claimable through
+// Retry for a rebuild. The photo and every other field are untouched.
+export async function removeProductModel(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+    // Taking the model away mid-build would race the job that is about to write one back.
+    if (product.modelStatus === 'processing' || product.modelStatus === 'pending') {
+      return res.status(409).json({ error: 'A model is being built for this product right now' });
+    }
+
+    const previous = product.modelUrl;
+    const previousIos = product.modelUrlIos;
+    product.modelUrl = null;
+    product.modelUrlIos = null;
+    product.modelStatus = 'no_model';
+    product.modelError = null;
+    await product.save();
+    // Only after the product stops pointing at them, so a failed save never loses the files.
+    await removeStored(previous);
+    await removeStored(previousIos);
+
+    res.json({ product: toPublicJSON(product) });
+  } catch (err) {
+    next(err);
+  }
+}
+
 // POST /api/products/:id/model/retry - re-run generation for a product that has no model
 export async function retryProductModel(req, res, next) {
   try {

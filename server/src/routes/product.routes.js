@@ -8,6 +8,7 @@ import {
   listMyProducts,
   listProducts,
   preflightProductPhoto,
+  removeProductModel,
   retryProductModel,
   updateProduct,
 } from '../controllers/product.controller.js';
@@ -46,6 +47,8 @@ router.get('/:id', getProduct);
 router.post('/', requireAuth, requireRole('seller'), uploadProductAssets, createProduct);
 router.patch('/:id/model', requireAuth, requireRole('seller'), uploadProductAssets, attachProductModel);
 router.post('/:id/model/retry', requireAuth, requireRole('seller'), retryProductModel);
+// Take a wrong model off a listing: the listing stays live on its photo and stays claimable.
+router.delete('/:id/model', requireAuth, requireRole('seller'), removeProductModel);
 // Finish a build by hand when the free pool refuses: the same assembler, a human author.
 router.post('/:id/parts', requireAuth, requireRole('seller'), buildProductFromParts);
 router.patch('/:id', requireAuth, requireRole('seller'), uploadProductAssets, updateProduct);
