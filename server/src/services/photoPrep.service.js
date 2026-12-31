@@ -70,6 +70,47 @@ export async function cropScreenshotFrame(inputPath, outputPath) {
       };
     }
 
+    // 1b. Only believe the panel is a panel when what sits outside it is separated from it.
+    // A phone screenshot has a black status bar, then a white margin, then the product photo:
+    // a clean gap of light rows. A plain product photo whose object is wide enough to break
+    // the "mostly light" test has content running straight into the panel with no gap, and
+    // cropping there cuts the top off the product - which is what happened to the round
+    // dining table, whose pale top face made its own rows look like background.
+    const SEPARATOR_ROWS = 3;
+    const rowIsLight = (y) => {
+      let white = 0;
+      for (let x = 0; x < width; x += 1) if (px(x, y) > LIGHT_PIXEL) white += 1;
+      return white / width >= LIGHT_ROW;
+    };
+    let lastContentAbove = -1;
+    for (let y = bestStart - 1; y >= 0; y -= 1) {
+      if (!rowIsLight(y)) {
+        lastContentAbove = y;
+        break;
+      }
+    }
+    if (lastContentAbove >= 0 && bestStart - lastContentAbove - 1 < SEPARATOR_ROWS) {
+      return {
+        applied: false,
+        reason: `the product runs into the panel with no margin (content at row ${lastContentAbove})`,
+        ms: Date.now() - started,
+      };
+    }
+    let firstContentBelow = height;
+    for (let y = bestStart + bestLen; y < height; y += 1) {
+      if (!rowIsLight(y)) {
+        firstContentBelow = y;
+        break;
+      }
+    }
+    if (firstContentBelow < height && firstContentBelow - (bestStart + bestLen) < SEPARATOR_ROWS) {
+      return {
+        applied: false,
+        reason: `the product runs on below the panel with no margin (content at row ${firstContentBelow})`,
+        ms: Date.now() - started,
+      };
+    }
+
     let top = bestStart;
     let bottom = bestStart + bestLen;
 
@@ -186,7 +227,6 @@ const SHADOW_MIN_DROP = 10; // a shadow is at least this much darker than the ba
 const SHADOW_FLATNESS = Number(process.env.PHOTO_SHADOW_FLATNESS || 7); // widest brightness range inside a 3x3 patch still treated as shadow
 const SHADOW_STEP = Number(process.env.PHOTO_SHADOW_STEP || 4); // a shadow fades; it never jumps this much between neighbours
 const SHADOW_KEPT_LIMIT = Number(process.env.PHOTO_SHADOW_LIMIT || 0.75); // the shadow pass may not take more than this share of the product
-
 export function cutoutMemoryMb() {
   return Math.round(process.memoryUsage().rss / (1024 * 1024));
 }
