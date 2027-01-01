@@ -41,6 +41,9 @@ export default function ProductDetail() {
   // opens the camera view. This phone has no system AR to install, so when a path cannot
   // open, the page names the other button rather than sending anyone to an app store.
   const viewerRef = useRef(null);
+  // Which model the true-size scale has already been applied to, so a second load event
+  // cannot multiply the scale again.
+  const scaledSrcRef = useRef(null);
   const [arAvailable, setArAvailable] = useState(null);
   // The launch itself: the page's own button is what a person taps, so it has to call
   // activateAR() on the viewer. Toggling the preview and leaving the real button inside
@@ -67,6 +70,15 @@ export default function ProductDetail() {
     }
   });
   const [arError, setArError] = useState(null);
+
+  // Real size, in the same order as the product's own axes: glTF x is width, y is height,
+  // z is depth. Declared before the effects because the load effect uses them.
+  const sizeParts = [
+    { axis: 'x', cm: Number(product?.widthCm) || 0 },
+    { axis: 'y', cm: Number(product?.heightCm) || 0 },
+    { axis: 'z', cm: Number(product?.depthCm) || 0 },
+  ].filter((part) => part.cm > 0);
+  const trueSize = sizeParts.length > 0;
   const [xrSupport, setXrSupport] = useState('checking');
 
   useEffect(() => {
@@ -84,15 +96,43 @@ export default function ProductDetail() {
       setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} ${event.detail.status}`]);
       if (event.detail.status === 'failed') setArAvailable(false);
     };
+    // One uniform scale, applied once per model, from the product's real size.
+    const applyTrueSize = () => {
+      if (!trueSize || scaledSrcRef.current === glb) return;
+      try {
+        // Read the model at its own scale first: getDimensions reports the model as it is
+        // drawn, so a scale applied earlier would otherwise be counted twice.
+        viewer.scale = '1 1 1';
+        const box = viewer.getDimensions();
+        const biggest = sizeParts.reduce((a, b) => (b.cm > a.cm ? b : a));
+        const extent = box?.[biggest.axis];
+        if (!(extent > 0)) return;
+        const factor = biggest.cm / 100 / extent;
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        viewer.scale = `${factor} ${factor} ${factor}`;
+        // The preview stays framed the same way: the orbit radius is a percentage of the
+        // framed radius, and re-setting the orbit after the scale change re-frames it.
+        viewer.cameraOrbit = '35deg 72deg 105%';
+        scaledSrcRef.current = glb;
+      } catch {
+        // A model that cannot be measured is left exactly as it came out of the generator.
+        viewer.scale = '1 1 1';
+      }
+    };
     viewer.addEventListener('load', check);
+    viewer.addEventListener('load', applyTrueSize);
     viewer.addEventListener('ar-status', onStatus);
     check();
-    if (viewer.loaded) setModelLoaded(true);
+    if (viewer.loaded) {
+      setModelLoaded(true);
+      applyTrueSize();
+    }
     return () => {
       viewer.removeEventListener('load', check);
+      viewer.removeEventListener('load', applyTrueSize);
       viewer.removeEventListener('ar-status', onStatus);
     };
-  }, [product?.id, product?.modelUrl]);
+  }, [product?.id, product?.modelUrl, trueSize, glb]);
 
 
   useEffect(() => {
@@ -134,7 +174,14 @@ export default function ProductDetail() {
   const usdz = assetUrl(product.modelUrlIos);
   // A model already on the shelf is shown even while a new one is being built: the buyer
   // keeps the product they came for until the replacement lands, and never sees a gap.
+  // A generated model comes out at an arbitrary scale, so the viewer scales it until one
+  // glTF unit is one metre at the product's real dimensions, and ar-scale "fixed" keeps that
+  // size when AR puts it in the room. The biggest dimension given anchors the scale, because
+  // it is the one a generator is least likely to have squashed, and the scale is uniform so
+  // the model's proportions are untouched. No dimensions means no scaling and the old auto
+  // placement: never a guessed size.
   const hasModel = Boolean(glb);
+
   const rebuilding = hasModel && product.modelStatus !== 'ready';
   const ready = hasModel;
   const arLabel = ready ? 'View in your room' : STATUS_LABEL[product.modelStatus] || 'Preparing 3D model...';
@@ -317,6 +364,7 @@ export default function ProductDetail() {
                   alt={product.name}
                   ar
                   ar-modes="webxr scene-viewer quick-look"
+                  ar-scale={trueSize ? 'fixed' : 'auto'}
                   camera-controls
                   environment-image="neutral"
                   exposure="1.1"

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, assetUrl } from '../api.js';
 import { formatPrice } from '../format.js';
 
-const EMPTY_FORM = { name: '', description: '', price: '' };
+const EMPTY_FORM = { name: '', description: '', price: '', widthCm: '', heightCm: '', depthCm: '' };
 
 // "x 0-110 · y 42-45 · z 0-60" reads at a glance; raw ranges do not.
 function formatBox(box) {
@@ -195,6 +195,9 @@ export default function SellerDashboard() {
     body.append('name', form.name);
     body.append('description', form.description);
     body.append('price', form.price);
+    body.append('widthCm', form.widthCm);
+    body.append('heightCm', form.heightCm);
+    body.append('depthCm', form.depthCm);
     body.append('image', image);
     if (photoCheck?.crop && useCrop) body.append('crop', JSON.stringify(photoCheck.crop.rect));
     if (model) body.append('model', model);
@@ -288,6 +291,9 @@ export default function SellerDashboard() {
       description: product.description,
       views: product.views || {},
       price: String(product.price),
+      widthCm: product.widthCm == null ? '' : String(product.widthCm),
+      heightCm: product.heightCm == null ? '' : String(product.heightCm),
+      depthCm: product.depthCm == null ? '' : String(product.depthCm),
     });
     setEditImage(null);
     setEditModel(null);
@@ -314,6 +320,9 @@ export default function SellerDashboard() {
     body.append('name', editing.name);
     body.append('description', editing.description);
     body.append('price', editing.price);
+    body.append('widthCm', editing.widthCm ?? '');
+    body.append('heightCm', editing.heightCm ?? '');
+    body.append('depthCm', editing.depthCm ?? '');
     if (editImage) body.append('image', editImage);
     if (editModel) body.append('model', editModel);
     for (const slot of editViews) {
@@ -402,6 +411,29 @@ export default function SellerDashboard() {
               required
             />
           </label>
+
+          {/* Real size in centimetres. This is what AR uses to put the model in the room at
+              true size, so the field is next to the price where a seller already is. Leaving
+              all three empty is allowed: the model then places itself at an auto scale, which
+              is what every listing did before. */}
+          <div className="field span-2">
+            <span>Real size (cm, optional)</span>
+            <div className="dim-row">
+              <label className="dim-field">
+                <span>Width</span>
+                <input type="number" min="1" max="1000" step="0.5" value={form.widthCm} onChange={update('widthCm')} placeholder="80" />
+              </label>
+              <label className="dim-field">
+                <span>Height</span>
+                <input type="number" min="1" max="1000" step="0.5" value={form.heightCm} onChange={update('heightCm')} placeholder="75" />
+              </label>
+              <label className="dim-field">
+                <span>Depth</span>
+                <input type="number" min="1" max="1000" step="0.5" value={form.depthCm} onChange={update('depthCm')} placeholder="45" />
+              </label>
+            </div>
+            <p className="field-note">Measure the product itself. With a size, the model opens in AR at true size; without one it opens at an auto scale.</p>
+          </div>
 
           <label className="field span-2">
             <span>Details</span>
@@ -677,6 +709,25 @@ export default function SellerDashboard() {
                       setSlots={setEditViews}
                       savedCount={Object.values(editing.views || {}).filter(Boolean).length}
                     />
+
+                    <div className="field span-2">
+                      <span>Real size (cm)</span>
+                      <div className="dim-row">
+                        <label className="dim-field">
+                          <span>Width</span>
+                          <input type="number" min="1" max="1000" step="0.5" value={editing.widthCm ?? ''} onChange={updateEdit('widthCm')} placeholder="80" />
+                        </label>
+                        <label className="dim-field">
+                          <span>Height</span>
+                          <input type="number" min="1" max="1000" step="0.5" value={editing.heightCm ?? ''} onChange={updateEdit('heightCm')} placeholder="75" />
+                        </label>
+                        <label className="dim-field">
+                          <span>Depth</span>
+                          <input type="number" min="1" max="1000" step="0.5" value={editing.depthCm ?? ''} onChange={updateEdit('depthCm')} placeholder="45" />
+                        </label>
+                      </div>
+                      <p className="field-note">Empty means the model opens at an auto scale instead of true size.</p>
+                    </div>
 
                     <label className="field">
                       <span>Replace image</span>

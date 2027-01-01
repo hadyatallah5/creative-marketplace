@@ -722,6 +722,26 @@ a:hover {
   line-height: 1.5;
 }
 
+/* The three real-size boxes sit side by side on one line: width, height, depth read as one
+   measurement, and three stacked fields would look like three unrelated questions. */
+.dim-row {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.dim-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dim-field > span {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
 input,
 textarea,
 select {

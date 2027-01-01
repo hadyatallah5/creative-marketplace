@@ -22,6 +22,15 @@ const productSchema = new mongoose.Schema(
     price: { type: Number, required: true, min: 0 },
     imageUrl: { type: String, required: true },
 
+    // The product's real size in centimetres, entered by the seller. This is what makes AR
+    // place the model at true size in the room instead of at whatever scale the generator
+    // happened to output: the viewer scales the model so one glTF unit is one metre, then
+    // ar-scale="fixed" keeps it there. Null means the seller has not given a size, and the
+    // viewer falls back to the old auto-scaled placement rather than a guessed one.
+    widthCm: { type: Number, default: null, min: 0 },
+    heightCm: { type: Number, default: null, min: 0 },
+    depthCm: { type: Number, default: null, min: 0 },
+
     // Optional extra photos of the same product, one per side. Hunyuan3D-2 accepts them
     // as extra views, which is the only way a single photo's blind side (the knee-hole
     // of a desk, the back of a chair) can be reconstructed instead of guessed. All empty

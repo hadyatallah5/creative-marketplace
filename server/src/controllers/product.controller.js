@@ -8,6 +8,33 @@ import { preflightPhoto, applyPhotoCrop } from '../services/photoPreflight.servi
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
 // client reaches it through the Vite proxy or by LAN IP.
+// The three real dimensions, in centimetres, as a seller typed them into the product form.
+// FormData sends every field as a string, and an untouched field arrives empty, which means
+// "not given" rather than zero: a product with no size falls back to the old auto-scaled AR.
+// A field that is filled in but is not a sane size is refused, so a typo cannot silently
+// turn into a two-metre-tall mug.
+const MAX_DIMENSION_CM = 1000;
+
+function parseDimensions(body = {}) {
+  const out = {};
+  for (const field of ['widthCm', 'heightCm', 'depthCm']) {
+    if (!(field in body)) continue;
+    const raw = body[field];
+    if (raw === '' || raw === null || raw === undefined) {
+      out[field] = null;
+      continue;
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || value > MAX_DIMENSION_CM) {
+      const error = new Error(`${field} must be a number of centimetres between 1 and ${MAX_DIMENSION_CM}`);
+      error.status = 400;
+      throw error;
+    }
+    out[field] = Math.round(value * 10) / 10;
+  }
+  return out;
+}
+
 function toPublicJSON(product) {
   return {
     id: product._id,
@@ -19,6 +46,9 @@ function toPublicJSON(product) {
     modelUrl: product.modelUrl,
     modelUrlIos: product.modelUrlIos,
     modelStatus: product.modelStatus,
+    widthCm: product.widthCm ?? null,
+    heightCm: product.heightCm ?? null,
+    depthCm: product.depthCm ?? null,
     hidden: Boolean(product.hidden),
     seller: product.seller,
     createdAt: product.createdAt,
@@ -118,6 +148,12 @@ export async function createProduct(req, res, next) {
     if (Number.isNaN(numericPrice) || numericPrice < 0) {
       return res.status(400).json({ error: 'price must be a non-negative number' });
     }
+    let dimensions;
+    try {
+      dimensions = parseDimensions(req.body);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
 
     // Optional extra angles: front / left / right / back. Any subset is fine, and none
     // at all is the normal single-photo listing.
@@ -158,6 +194,7 @@ export async function createProduct(req, res, next) {
           price: numericPrice,
           imageUrl: await storeUpload(imageFile),
           views,
+          ...dimensions,
           modelStatus: 'needs_photo',
           modelError: message.slice(0, 300),
           seller: req.user._id,
@@ -177,6 +214,7 @@ export async function createProduct(req, res, next) {
       price: numericPrice,
       imageUrl: await storeUpload(imageFile),
       views,
+      ...dimensions,
       modelUrl: await storeUpload(model),
       modelUrlIos: await storeUpload(modelIos),
       modelStatus: model ? 'ready' : wantsGeneration ? 'pending' : 'no_model',
@@ -339,6 +377,14 @@ export async function updateProduct(req, res, next) {
 
     if (hidden !== undefined) {
       product.hidden = hidden === true || hidden === 'true';
+    }
+
+    // Real size, so AR can place the model at true size. An empty field clears it.
+    try {
+      const dimensions = parseDimensions(req.body);
+      for (const [field, value] of Object.entries(dimensions)) product[field] = value;
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
     }
 
     // Store the new file before dropping the old one, so a failed write can never
