@@ -44,6 +44,13 @@ export default function ProductDetail() {
   // Which model the true-size scale has already been applied to, so a second load event
   // cannot multiply the scale again.
   const scaledSrcRef = useRef(null);
+  // The scale that makes the model true size, measured once from the loaded model. The
+  // buyer's multiplier is applied on top of it, so 1.00 is exactly true size and every other
+  // number is relative to that, not to the generator's arbitrary scale.
+  const trueScaleRef = useRef(null);
+  // How the buyer sizes the product in the room: 1.00 is real size, 0.90 is a tenth smaller,
+  // 1.10 a tenth bigger. Real size is the starting point, not a lock.
+  const [sizeMultiplier, setSizeMultiplier] = useState(1);
   const [arAvailable, setArAvailable] = useState(null);
   // The launch itself: the page's own button is what a person taps, so it has to call
   // activateAR() on the viewer. Toggling the preview and leaving the real button inside
@@ -96,24 +103,28 @@ export default function ProductDetail() {
       setArLog((log) => [...log.slice(-9), `${new Date().toLocaleTimeString()} ${event.detail.status}`]);
       if (event.detail.status === 'failed') setArAvailable(false);
     };
-    // One uniform scale, applied once per model, from the product's real size.
+    // Measure the model once, then draw it at true size times the buyer's multiplier.
     const applyTrueSize = () => {
-      if (!trueSize || scaledSrcRef.current === glb) return;
+      if (!trueSize) return;
       try {
-        // Read the model at its own scale first: getDimensions reports the model as it is
-        // drawn, so a scale applied earlier would otherwise be counted twice.
-        viewer.scale = '1 1 1';
-        const box = viewer.getDimensions();
-        const biggest = sizeParts.reduce((a, b) => (b.cm > a.cm ? b : a));
-        const extent = box?.[biggest.axis];
-        if (!(extent > 0)) return;
-        const factor = biggest.cm / 100 / extent;
-        if (!Number.isFinite(factor) || factor <= 0) return;
-        viewer.scale = `${factor} ${factor} ${factor}`;
+        if (scaledSrcRef.current !== glb) {
+          // Read the model at its own scale first: getDimensions reports the model as it is
+          // drawn, so a scale applied earlier would otherwise be counted twice.
+          viewer.scale = '1 1 1';
+          const box = viewer.getDimensions();
+          const biggest = sizeParts.reduce((a, b) => (b.cm > a.cm ? b : a));
+          const extent = box?.[biggest.axis];
+          if (!(extent > 0)) return;
+          const factor = biggest.cm / 100 / extent;
+          if (!Number.isFinite(factor) || factor <= 0) return;
+          trueScaleRef.current = factor;
+          scaledSrcRef.current = glb;
+        }
+        const scale = (trueScaleRef.current || 1) * sizeMultiplier;
+        viewer.scale = `${scale} ${scale} ${scale}`;
         // The preview stays framed the same way: the orbit radius is a percentage of the
-        // framed radius, and re-setting the orbit after the scale change re-frames it.
+        // framed radius, and re-setting the orbit after a scale change re-frames it.
         viewer.cameraOrbit = '35deg 72deg 105%';
-        scaledSrcRef.current = glb;
       } catch {
         // A model that cannot be measured is left exactly as it came out of the generator.
         viewer.scale = '1 1 1';
@@ -132,7 +143,7 @@ export default function ProductDetail() {
       viewer.removeEventListener('load', applyTrueSize);
       viewer.removeEventListener('ar-status', onStatus);
     };
-  }, [product?.id, product?.modelUrl, trueSize, glb]);
+  }, [product?.id, product?.modelUrl, trueSize, glb, sizeMultiplier]);
 
 
   useEffect(() => {
@@ -379,6 +390,52 @@ export default function ProductDetail() {
                       the iPhone one through the viewer's own API. */}
                 </model-viewer>
               </div>
+              {trueSize && (
+                /* Real size is the starting point, not a lock: the buyer can take the product
+                   smaller or bigger and reads where they are as a multiplier of true size.
+                   The same scale is what AR opens with on Android, where we own the scene.
+                   On iPhone Quick Look the pinch is Apple's and there is no number to show,
+                   so none is claimed there. */
+                <div className="size-control">
+                  <span className="size-label">Size</span>
+                  <button
+                    type="button"
+                    className="size-step"
+                    aria-label="smaller than real size"
+                    onClick={() => setSizeMultiplier((m) => Math.max(0.5, Math.round((m - 0.05) * 100) / 100))}
+                  >
+                    −
+                  </button>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="2"
+                    step="0.05"
+                    value={sizeMultiplier}
+                    onChange={(event) => setSizeMultiplier(Number(event.target.value))}
+                    aria-label="Size relative to real size"
+                  />
+                  <button
+                    type="button"
+                    className="size-step"
+                    aria-label="bigger than real size"
+                    onClick={() => setSizeMultiplier((m) => Math.min(2, Math.round((m + 0.05) * 100) / 100))}
+                  >
+                    +
+                  </button>
+                  <span className="size-value" aria-live="polite">
+                    {sizeMultiplier.toFixed(2)}×
+                  </span>
+                  <button
+                    type="button"
+                    className="size-reset"
+                    onClick={() => setSizeMultiplier(1)}
+                    disabled={sizeMultiplier === 1}
+                  >
+                    Real size
+                  </button>
+                </div>
+              )}
               {diag && (
                 <pre className="ar-diag">
 {[

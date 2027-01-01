@@ -2419,3 +2419,61 @@ button.back-link:hover {
   font-size: 0.78rem;
   color: var(--muted);
 }
+
+
+/* The size control under the 3D preview: a minus, a slider, a plus and the multiplier of
+   real size. 1.00x is true size, which is where it opens. */
+.size-control {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border-top: 1px solid var(--line, #e6e2da);
+}
+
+.size-label {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.size-control input[type='range'] {
+  flex: 1 1 auto;
+  width: auto;
+  accent-color: var(--ink, #1b1b1b);
+}
+
+.size-step {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  border: 1px solid var(--line, #e6e2da);
+  background: #fff;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.size-value {
+  min-width: 3.1rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.size-reset {
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.size-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
+  text-decoration: none;
+}
