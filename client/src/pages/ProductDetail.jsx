@@ -125,9 +125,13 @@ export default function ProductDetail() {
         }
         const scale = (trueScaleRef.current || 1) * sizeMultiplier;
         viewer.scale = `${scale} ${scale} ${scale}`;
-        // The preview stays framed the same way: the orbit radius is a percentage of the
-        // framed radius, and re-setting the orbit after a scale change re-frames it.
-        viewer.cameraOrbit = '35deg 72deg 105%';
+        // Keep the preview framed on the product whatever its real size is. The percentage
+        // radius is measured against the framing taken at load, before any scaling, so a
+        // scaled model would sit tiny (or overflow) in the same box. A radius in metres,
+        // read off the model after scaling, frames it the same way at every size.
+        const box = viewer.getDimensions();
+        const widest = Math.max(box.x || 0, box.y || 0, box.z || 0);
+        if (widest > 0) viewer.cameraOrbit = `35deg 72deg ${(widest * 2.2).toFixed(4)}m`;
       } catch {
         // A model that cannot be measured is left exactly as it came out of the generator.
         viewer.scale = '1 1 1';
