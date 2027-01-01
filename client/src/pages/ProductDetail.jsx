@@ -86,6 +86,9 @@ export default function ProductDetail() {
     { axis: 'z', cm: Number(product?.depthCm) || 0 },
   ].filter((part) => part.cm > 0);
   const trueSize = sizeParts.length > 0;
+  // The model URL the effects below key on. Declared here, before any effect, because a
+  // dependency array is evaluated during render: reading a later const there throws.
+  const glbSrc = product?.modelUrl ? assetUrl(product.modelUrl) : null;
   const [xrSupport, setXrSupport] = useState('checking');
 
   useEffect(() => {
@@ -107,7 +110,7 @@ export default function ProductDetail() {
     const applyTrueSize = () => {
       if (!trueSize) return;
       try {
-        if (scaledSrcRef.current !== glb) {
+        if (scaledSrcRef.current !== glbSrc) {
           // Read the model at its own scale first: getDimensions reports the model as it is
           // drawn, so a scale applied earlier would otherwise be counted twice.
           viewer.scale = '1 1 1';
@@ -118,7 +121,7 @@ export default function ProductDetail() {
           const factor = biggest.cm / 100 / extent;
           if (!Number.isFinite(factor) || factor <= 0) return;
           trueScaleRef.current = factor;
-          scaledSrcRef.current = glb;
+          scaledSrcRef.current = glbSrc;
         }
         const scale = (trueScaleRef.current || 1) * sizeMultiplier;
         viewer.scale = `${scale} ${scale} ${scale}`;
@@ -143,7 +146,7 @@ export default function ProductDetail() {
       viewer.removeEventListener('load', applyTrueSize);
       viewer.removeEventListener('ar-status', onStatus);
     };
-  }, [product?.id, product?.modelUrl, trueSize, glb, sizeMultiplier]);
+  }, [product?.id, product?.modelUrl, trueSize, glbSrc, sizeMultiplier]);
 
 
   useEffect(() => {
