@@ -25,6 +25,9 @@ import { bakeRealSize } from './glbScale.service.js';
 import { compressGlb } from './glbCompress.service.js';
 
 const MULTI_SPACE = process.env.HF_SPACE_TRELLIS_MULTI || 'trellis-community/TRELLIS';
+// The single-image Space the app already generates with. Used by the comparison mode, so a
+// video build can be judged against exactly what a photo would have produced.
+const SINGLE_SPACE = process.env.HF_SPACE_TRELLIS || 'suvadityamuk/trellis2-cuda';
 const JOBS = new Map(); // jobId -> { status, step, report, error, modelUrl, startedAt }
 
 export function getVideoBuild(jobId) {
@@ -67,7 +70,7 @@ async function generateMultiImage(frames, tempDir) {
   return { glb: Buffer.from(await response.arrayBuffer()), processed: processed.length };
 }
 
-async function runJob(jobId, productId, videoPath, { attach }) {
+async function runJob(jobId, productId, videoPath, { attach, mode = 'multi' }) {
   let workDir;
   try {
     workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'video-build-'));
@@ -98,7 +101,10 @@ async function runJob(jobId, productId, videoPath, { attach }) {
       step: 'generating',
       report: { sampled: prepped.sampled, kept: prepped.kept, dropped: prepped.dropped, stats: prepped.stats },
     });
-    const generated = await generateMultiImage(prepped.frames, workDir);
+    const generated =
+      mode === 'single'
+        ? await generateSingleImage(prepped.frames[0])
+        : await generateMultiImage(prepped.frames, workDir);
     const compressed = await compressGlb(generated.glb, { label: `video ${productId}` });
 
     // Real size goes in the file, the same as every other model, so Quick Look opens it true size.
@@ -154,14 +160,32 @@ export async function startVideoBuild(product, videoPath, options = {}) {
     productId: String(product._id),
     startedAt: new Date().toISOString(),
   });
-  runJob(jobId, String(product._id), videoPath, { attach: options.attach !== false }).catch((err) => {
+  runJob(jobId, String(product._id), videoPath, {
+    attach: options.attach !== false,
+    mode: options.mode === 'single' ? 'single' : 'multi',
+  }).catch((err) => {
     setJob(jobId, { status: 'failed', error: String(err.message || err).slice(0, 300) });
   });
   return jobId;
 }
 
+/**
+ * One frame through the single-image provider: the baseline a photo would have given.
+ * Same Space, same defaults as the normal generation path.
+ */
+async function generateSingleImage(framePath) {
+  const app = await Client.connect(SINGLE_SPACE, process.env.HF_TOKEN ? { token: process.env.HF_TOKEN } : {});
+  const prediction = await app.predict('/cuda_only', [handle_file(framePath), 42, false, 150000, '1024']);
+  const outputs = prediction?.data || [];
+  const file = outputs[1] || outputs[0];
+  if (!file?.url) throw new Error('TRELLIS single-image returned no GLB');
+  const response = await fetch(file.url);
+  if (!response.ok) throw new Error(`the GLB could not be downloaded (${response.status})`);
+  return { glb: Buffer.from(await response.arrayBuffer()), processed: 1 };
+}
+
 /** Exported for the test harness: the same call the job makes, without the product plumbing. */
-export { generateMultiImage };
+export { generateMultiImage, generateSingleImage };
 
 // Keeps the import used when a caller wants to read a stored model back for comparison.
 export async function readStoredModel(url) {

@@ -352,7 +352,12 @@ export async function buildModelFromVideo(req, res, next) {
     const videoPath = path.join(os.tmpdir(), `product-video-${Date.now()}.mp4`);
     await fs.writeFile(videoPath, video.buffer);
 
-    const jobId = await startVideoBuild(product, videoPath, { attach: req.body.attach !== 'false' });
+    const jobId = await startVideoBuild(product, videoPath, {
+      attach: req.body.attach !== 'false',
+      // "single" builds the same clip's first good frame through the photo provider, so a
+      // video build can be judged against what a photo would have given.
+      mode: req.body.mode === 'single' ? 'single' : 'multi',
+    });
     res.status(202).json({ jobId, status: 'queued' });
   } catch (err) {
     next(err);
