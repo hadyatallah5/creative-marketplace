@@ -28,9 +28,15 @@ export const FRAME_RULES = {
   // mis-fire; far above it has eaten the background too.
   minAreaShare: 0.03,
   maxAreaShare: 0.9,
-  // Frames are kept when their product area is within this much of the median. A turn keeps
-  // the object roughly the same size; a mask that doubles is the model seeing something else.
-  areaTolerance: 0.3,
+  // Frames are kept when their product area is within this much of the median. The tolerance
+  // is wide on purpose: walking around a chair changes the distance, so the product really
+  // does get bigger and smaller between frames. A mask that fails here is one that has run
+  // into the background or lost half the object, not one where the seller stepped closer.
+  areaTolerance: 0.6,
+  // What must stay consistent instead is the shape: the width-to-height ratio of the cut-out.
+  // A chair seen from the side and from the front is the same piece, but a mask that has
+  // grabbed a wall or a second object changes proportions sharply.
+  aspectTolerance: 0.35,
   // The product's centre may drift, but not across the frame.
   maxCentroidDrift: 0.18, // as a fraction of the frame's width/height
   // Below this many good frames the set is not worth a generation.
@@ -80,6 +86,24 @@ async function cutFrame(app, framePath, outPath) {
   const centroid = count ? { x: sumX / count / width, y: sumY / count / height } : { x: 0.5, y: 0.5 };
   const edgeShare = count ? edge / count : 1;
 
+  // The cut-out's own bounding box, for the shape check between frames.
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (rgba[(y * width + x) * 4 + 3] <= 128) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  const boxWidth = Math.max(1, maxX - minX + 1);
+  const boxHeight = Math.max(1, maxY - minY + 1);
+  const aspect = boxWidth / boxHeight;
+
   await sharp({
     create: { width, height, channels: 3, background: { r: BACKDROP, g: BACKDROP, b: BACKDROP } },
   })
@@ -87,7 +111,7 @@ async function cutFrame(app, framePath, outPath) {
     .jpeg({ quality: 92 })
     .toFile(outPath);
 
-  return { areaShare, centroid, edgeShare, width, height };
+  return { areaShare, centroid, edgeShare, aspect, width, height };
 }
 
 /**
@@ -149,10 +173,18 @@ export async function prepareFrames(frames, workDir) {
   const centroidX = measured.reduce((sum, f) => sum + f.centroid.x, 0) / measured.length;
   const centroidY = measured.reduce((sum, f) => sum + f.centroid.y, 0) / measured.length;
 
+  const aspects = measured.map((frame) => frame.aspect).sort((a, b) => a - b);
+  const medianAspect = aspects[Math.floor(aspects.length / 2)];
+
   const kept = [];
   for (const frame of measured) {
     const areaDrift = Math.abs(frame.areaShare - medianArea) / medianArea;
+    const aspectDrift = Math.abs(frame.aspect - medianAspect) / medianAspect;
     const drift = Math.max(Math.abs(frame.centroid.x - centroidX), Math.abs(frame.centroid.y - centroidY));
+    if (aspectDrift > FRAME_RULES.aspectTolerance) {
+      dropped.push({ frame: frame.index + 1, reason: `its cut-out has a different shape from the others (${Math.round(aspectDrift * 100)}% off)` });
+      continue;
+    }
     if (areaDrift > FRAME_RULES.areaTolerance) {
       dropped.push({ frame: frame.index + 1, reason: `its cut-out was ${Math.round(areaDrift * 100)}% off the size of the others` });
       continue;
@@ -181,6 +213,7 @@ export async function prepareFrames(frames, workDir) {
     dropped,
     stats: {
       medianAreaShare: Number(medianArea.toFixed(3)),
+      medianAspect: Number(medianAspect.toFixed(2)),
       centroid: { x: Number(centroidX.toFixed(3)), y: Number(centroidY.toFixed(3)) },
       backdrop: BACKDROP,
     },
