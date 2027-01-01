@@ -51,11 +51,6 @@ export default function ProductDetail() {
   // How the buyer sizes the product in the room: 1.00 is real size, 0.90 is a tenth smaller,
   // 1.10 a tenth bigger. Real size is the starting point, not a lock.
   const [sizeMultiplier, setSizeMultiplier] = useState(1);
-  // The camera orbit the preview uses. It starts as a percentage of the framing model-viewer
-  // takes at load, and becomes a radius in metres once the model has been scaled to its real
-  // size, so the product fills the preview at any size. It lives in state because React
-  // re-applies the attribute on every render, which would otherwise undo a direct set.
-  const [framedOrbit, setFramedOrbit] = useState('35deg 72deg 105%');
   const [arAvailable, setArAvailable] = useState(null);
   // The launch itself: the page's own button is what a person taps, so it has to call
   // activateAR() on the viewer. Toggling the preview and leaving the real button inside
@@ -91,6 +86,15 @@ export default function ProductDetail() {
     { axis: 'z', cm: Number(product?.depthCm) || 0 },
   ].filter((part) => part.cm > 0);
   const trueSize = sizeParts.length > 0;
+  // How far the camera sits, in metres. Once the model is scaled to the product's real size
+  // its widest dimension is exactly the widest real one, so the framing can be worked out
+  // here instead of measured after load: a percentage radius would be measured against the
+  // model-viewer framing taken before scaling, which leaves a true-size model small in its
+  // box. A radius tied to the real size keeps the product filling the preview at any size.
+  const realWidestCm = trueSize ? Math.max(...sizeParts.map((part) => part.cm)) : 0;
+  const previewOrbit = trueSize
+    ? `35deg 72deg ${((realWidestCm / 100) * sizeMultiplier * 2.2).toFixed(3)}m`
+    : '35deg 72deg 105%';
   // The model URL the effects below key on. Declared here, before any effect, because a
   // dependency array is evaluated during render: reading a later const there throws.
   const glbSrc = product?.modelUrl ? assetUrl(product.modelUrl) : null;
@@ -134,9 +138,8 @@ export default function ProductDetail() {
         // radius is measured against the framing taken at load, before any scaling, so a
         // scaled model would sit tiny (or overflow) in the same box. A radius in metres,
         // read off the model after scaling, frames it the same way at every size.
-        const box = viewer.getDimensions();
-        const widest = Math.max(box.x || 0, box.y || 0, box.z || 0);
-        if (widest > 0) setFramedOrbit(`35deg 72deg ${(widest * 2.2).toFixed(4)}m`);
+        // The camera radius is worked out in render from the real size (see previewOrbit),
+        // so nothing here has to move the camera.
       } catch {
         // A model that cannot be measured is left exactly as it came out of the generator.
         viewer.scale = '1 1 1';
@@ -393,7 +396,7 @@ export default function ProductDetail() {
                   exposure="1.1"
                   shadow-intensity="0.7"
                   shadow-softness="0.8"
-                  camera-orbit={framedOrbit}
+                  camera-orbit={previewOrbit}
                   poster={assetUrl(product.imageUrl)}
                   style={{ width: '100%', height: '100%' }}
                 >
