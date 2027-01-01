@@ -44,6 +44,7 @@ import { Client, handle_file } from '@gradio/client';
 import { reserveRun, settleRun, markDaySpent, parseReset, GPU_SECONDS_PER_TRY } from './gpuLedger.service.js';
 import Product from '../models/Product.js';
 import { findFileByName, openDownloadStreamByName, saveModelVersioned } from '../storage/gridfs.js';
+import { bakeStoredModelById } from './realSize.service.js';
 import {
   bakeVertexColorsToTexture,
   ensureDisplayableMaterial,
@@ -825,6 +826,11 @@ async function runGeneration(productId, claimId, { maxAttempts = FIRST_ATTEMPTS 
       modelError: null,
       ...(result.parts ? { parts: result.parts } : {}),
     });
+    // The model goes out at the product's real size, so an external AR viewer opens it true
+    // size. A product without dimensions is left exactly as generated.
+    await bakeStoredModelById(productId).catch((err) =>
+      console.warn(`[real-size] product ${productId}: could not bake the size (${err.message})`)
+    );
     console.log(`[model-generation] product ${productId} ready: ${result.modelUrl}`);
   } catch (err) {
     const message = String(err.message || err).slice(0, MAX_ERROR_LENGTH);

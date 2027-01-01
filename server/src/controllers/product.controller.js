@@ -5,6 +5,7 @@ import { compressGlb } from '../services/glbCompress.service.js';
 import { transcodeWebpTextures } from '../services/glbWebp.service.js';
 import { buildModelFromParts, PartsValidationError } from '../services/manualParts.service.js';
 import { preflightPhoto, applyPhotoCrop } from '../services/photoPreflight.service.js';
+import { bakeStoredModel } from '../services/realSize.service.js';
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
 // client reaches it through the Vite proxy or by LAN IP.
@@ -227,6 +228,10 @@ export async function createProduct(req, res, next) {
       );
     }
 
+    // A model uploaded with the product goes out at the product's real size, so Quick Look
+    // and Scene Viewer open it true size without our page.
+    if (product.modelUrl) await bakeStoredModel(product);
+
     res.status(201).json({ product: toPublicJSON(product) });
   } catch (err) {
     next(err);
@@ -277,6 +282,8 @@ export async function attachProductModel(req, res, next) {
     product.modelStatus = 'ready';
     product.modelError = null;
     await product.save();
+    // The replacement goes out at the product's real size.
+    await bakeStoredModel(product);
 
     res.json({ product: toPublicJSON(product) });
   } catch (err) {
@@ -424,6 +431,12 @@ export async function updateProduct(req, res, next) {
     }
 
     await product.save();
+
+    // A new model, or a new size for an existing one, is baked before the seller sees the
+    // page again: the stored file has to carry the real size for Quick Look and Scene Viewer.
+    const sizeChanged = ['widthCm', 'heightCm', 'depthCm'].some((field) => field in req.body);
+    if (model || sizeChanged) await bakeStoredModel(product);
+
     res.json({ product: toPublicJSON(product) });
   } catch (err) {
     next(err);
