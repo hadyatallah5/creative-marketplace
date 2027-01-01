@@ -7,6 +7,8 @@ import {
   getProduct,
   listMyProducts,
   listProducts,
+  buildModelFromVideo,
+  getVideoBuildStatus,
   preflightProductPhoto,
   removeProductModel,
   retryProductModel,
@@ -14,7 +16,7 @@ import {
 } from '../controllers/product.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { ledgerState, refusalMessage } from '../services/gpuLedger.service.js';
-import { uploadProductAssets } from '../middleware/upload.js';
+import { uploadProductAssets, uploadProductVideo } from '../middleware/upload.js';
 
 const router = Router();
 
@@ -49,6 +51,9 @@ router.patch('/:id/model', requireAuth, requireRole('seller'), uploadProductAsse
 router.post('/:id/model/retry', requireAuth, requireRole('seller'), retryProductModel);
 // Take a wrong model off a listing: the listing stays live on its photo and stays claimable.
 router.delete('/:id/model', requireAuth, requireRole('seller'), removeProductModel);
+// Build the model from a video of the product: frames, cut-outs, one multi-image run.
+router.post('/:id/model/from-video', requireAuth, requireRole('seller'), uploadProductVideo, buildModelFromVideo);
+router.get('/video-build/:jobId', requireAuth, getVideoBuildStatus);
 // Finish a build by hand when the free pool refuses: the same assembler, a human author.
 router.post('/:id/parts', requireAuth, requireRole('seller'), buildProductFromParts);
 router.patch('/:id', requireAuth, requireRole('seller'), uploadProductAssets, updateProduct);

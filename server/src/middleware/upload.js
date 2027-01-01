@@ -9,6 +9,7 @@ const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif
 const VIEW_FIELDS = new Set(['viewFront', 'viewLeft', 'viewRight', 'viewBack']);
 const MODEL_EXTENSIONS = new Set(['.glb', '.gltf']);
 const IOS_MODEL_EXTENSIONS = new Set(['.usdz']);
+const VIDEO_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/webm']);
 
 function extensionOf(file) {
   return path.extname(file.originalname).toLowerCase();
@@ -36,6 +37,14 @@ const upload = multer({
       }
       return cb(null, true);
     }
+    // A video of the product, filmed walking around it. Only the model is built from it:
+    // the listing photo is a separate file and is never taken from the video.
+    if (file.fieldname === 'video') {
+      if (!VIDEO_TYPES.has(file.mimetype)) {
+        return cb(new Error('The video must be MP4, MOV or WebM'));
+      }
+      return cb(null, true);
+    }
     return cb(new Error(`Unexpected file field: ${file.fieldname}`));
   },
 });
@@ -52,3 +61,17 @@ export const uploadProductAssets = upload.fields([
   { name: 'model', maxCount: 1 },
   { name: 'modelIos', maxCount: 1 },
 ]);
+
+// A video is bigger than a photo, so it gets its own limit and its own field. Kept separate
+// from the product assets so a large clip cannot push a product upload over its limits.
+const uploadVideo = multer({
+  storage,
+  limits: { fileSize: 120 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.fieldname !== 'video') return cb(new Error(`Unexpected file field: ${file.fieldname}`));
+    if (!VIDEO_TYPES.has(file.mimetype)) return cb(new Error('The video must be MP4, MOV or WebM'));
+    return cb(null, true);
+  },
+});
+
+export const uploadProductVideo = uploadVideo.single('video');

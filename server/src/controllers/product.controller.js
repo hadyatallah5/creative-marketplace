@@ -6,6 +6,10 @@ import { transcodeWebpTextures } from '../services/glbWebp.service.js';
 import { buildModelFromParts, PartsValidationError } from '../services/manualParts.service.js';
 import { preflightPhoto, applyPhotoCrop } from '../services/photoPreflight.service.js';
 import { bakeStoredModel } from '../services/realSize.service.js';
+import { startVideoBuild, getVideoBuild } from '../services/videoModel.service.js';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 // URLs are stored root-relative ("/uploads/x.png") so the same API works whether the
 // client reaches it through the Vite proxy or by LAN IP.
@@ -324,6 +328,42 @@ export async function removeProductModel(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+// POST /api/products/:id/model/from-video - build the model from a video of the product.
+//
+// The seller walks around the piece filming it. The frames are picked, the room is cut out of
+// each one, the frames that disagree with the rest are dropped, and TRELLIS multi-image runs
+// once on what is left. The listing photo is untouched: the video feeds the model only.
+//
+// The work runs in the background and the caller polls the job, because a clip takes minutes
+// and no host keeps a request open that long.
+export async function buildModelFromVideo(req, res, next) {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (!product.seller.equals(req.user._id)) {
+      return res.status(403).json({ error: 'You can only edit your own products' });
+    }
+    const video = req.file;
+    if (!video) return res.status(400).json({ error: 'Send the video as field name: video' });
+
+    // The buffer lives only for this request, so it is written out for ffmpeg to read.
+    const videoPath = path.join(os.tmpdir(), `product-video-${Date.now()}.mp4`);
+    await fs.writeFile(videoPath, video.buffer);
+
+    const jobId = await startVideoBuild(product, videoPath, { attach: req.body.attach !== 'false' });
+    res.status(202).json({ jobId, status: 'queued' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/products/video-build/:jobId - how that build is going, and what it found.
+export async function getVideoBuildStatus(req, res) {
+  const job = getVideoBuild(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'No such build' });
+  res.json({ job });
 }
 
 // POST /api/products/:id/model/retry - re-run generation for a product that has no model
