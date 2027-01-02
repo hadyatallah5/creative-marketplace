@@ -41,6 +41,10 @@ function setJob(jobId, patch) {
 /** TRELLIS multi-image: first image plus a gallery of the rest, one call, one model. */
 async function generateMultiImage(frames, tempDir) {
   const app = await Client.connect(MULTI_SPACE, process.env.HF_TOKEN ? { token: process.env.HF_TOKEN } : {});
+  // The Space writes its renders into tmp/<session>, a folder only its own load handler makes.
+  // An API client never triggers that load, so without this the generation dies on a
+  // FileNotFoundError while it saves its preview video. One cheap call creates the folder.
+  await app.predict('/start_session', []).catch(() => {});
   const prepared = await app.predict('/preprocess_images', [
     frames.map((frame) => ({ image: handle_file(frame) })),
   ]);
@@ -52,7 +56,7 @@ async function generateMultiImage(frames, tempDir) {
   const prediction = await app.predict('/generate_and_extract_glb', [
     processed[0].image,
     processed.slice(1),
-    null, // session state
+    true, // is_multiimage: without this the Space runs the single-image path and ignores the rest
     42, // seed
     7.5, // ss_guidance_strength
     12, // ss_sampling_steps
